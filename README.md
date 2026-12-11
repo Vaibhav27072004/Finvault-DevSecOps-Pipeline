@@ -103,9 +103,6 @@ weaknesses are **declared up front** in
 the only independent check on whether the pipeline is finding things or
 quietly failing.
 
-<table>
-<tr><td>
-
 | | |
 |---|---|
 | Distinct findings | **586** |
@@ -115,8 +112,6 @@ quietly failing.
 | Carrying a fix version | 384 |
 | **Planted vulnerabilities detected** | **22 / 22 (100%)** |
 
-</td><td>
-
 ```mermaid
 pie showData
     title 586 findings by severity
@@ -125,9 +120,6 @@ pie showData
     "LOW" : 164
     "CRITICAL" : 13
 ```
-
-</td></tr>
-</table>
 
 **By scanner.** A corroborated finding counts under each scanner that found
 it, so these sum to more than 586.
@@ -157,17 +149,14 @@ routed around by the end of the week.
 
 ```mermaid
 flowchart TB
-    subgraph SC["Scanners — 6 passes, every version pinned"]
-        direction LR
-        SG["Semgrep<br/>SAST"]
-        TF["Trivy<br/>files"]
-        TI["Trivy<br/>image"]
-        CK["Checkov<br/>IaC"]
-        TH["TruffleHog<br/>secrets"]
-        DC["OWASP DC<br/>SCA"]
-    end
+    SG["Semgrep<br/>SAST"] --> NORM
+    TF["Trivy<br/>files"] --> NORM
+    TI["Trivy<br/>image"] --> NORM
+    CK["Checkov<br/>IaC"] --> NORM
+    TH["TruffleHog<br/>secrets"] --> NORM
+    DC["OWASP DC<br/>SCA"] --> NORM
 
-    SC --> NORM["normalise<br/>6 parsers, one 41-field schema"]
+    NORM["normalise<br/>6 parsers, one 41-field schema"]
     NORM --> AGG["aggregate<br/>fingerprint dedup + cross-validation"]
     AGG --> COMP["compliance<br/>PCI-DSS v4.0 mapping"]
     COMP --> GATE{"gate"}
