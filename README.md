@@ -27,31 +27,36 @@ A payment organisation writes code, builds it, tests it, and *then* has an
 audit team look for vulnerabilities. Anything audit finds goes back to the
 developers and the whole cycle runs again. That loop is the expensive part.
 
+**Today** — the loop that costs the weeks:
+
 ```mermaid
 flowchart LR
-    DEV["👩‍💻 Developer<br/>pushes code"]
-    OPS["⚙️ DevOps<br/>builds &amp; deploys"]
-    QA["🧪 QA<br/>tests the product"]
-    AUD["🔍 Audit<br/>finds the CVEs"]
-    FV["🛡️ FinVault<br/>scans the push"]
-    FIX["✅ Fixed before<br/>it ever merges"]
+    DEV["Developer"] --> OPS["DevOps"] --> QA["QA"] --> AUD["Audit<br/>finds CVEs"]
+    AUD -.->|"back to square one"| DEV
 
-    DEV --> OPS --> QA --> AUD
-    AUD -->|"the whole cycle repeats — weeks"| DEV
-    DEV ==> FV
-    FV ==>|"findings in minutes"| FIX
-
-    classDef slow fill:#fee2e2,stroke:#b91c1c,stroke-width:1px,color:#111
-    classDef fast fill:#dcfce7,stroke:#15803d,stroke-width:2px,color:#111
-    classDef dev  fill:#e0e7ff,stroke:#4338ca,stroke-width:1px,color:#111
+    classDef slow fill:#fee2e2,stroke:#b91c1c,color:#111
+    classDef dev fill:#e0e7ff,stroke:#4338ca,color:#111
     class OPS,QA,AUD slow
-    class FV,FIX fast
     class DEV dev
 ```
 
-Move the detection to the push and audit stops being a rework trigger. The
-red path still exists — an independent audit is mandatory under PCI-DSS — but
-it inherits a much shorter list.
+**With FinVault** — the same defect, caught before it merges:
+
+```mermaid
+flowchart LR
+    D["Developer<br/>pushes"] --> S["FinVault<br/>scans the push"] --> G{"gate"}
+    G -->|"clean"| M["merge"]
+    G -->|"blocked, in minutes"| D
+
+    classDef fast fill:#dcfce7,stroke:#15803d,stroke-width:2px,color:#111
+    classDef dev fill:#e0e7ff,stroke:#4338ca,color:#111
+    class S,M fast
+    class D dev
+```
+
+Audit stops being a rework trigger. The red path still exists — an
+independent audit is mandatory under PCI-DSS — but it inherits a far shorter
+list.
 
 ---
 
@@ -152,27 +157,27 @@ routed around by the end of the week.
 
 ```mermaid
 flowchart TB
-    subgraph SC["🔬 Scanners — 6 passes, every version pinned"]
+    subgraph SC["Scanners — 6 passes, every version pinned"]
         direction LR
-        SG["Semgrep<br/><small>SAST</small>"]
-        TF["Trivy<br/><small>filesystem</small>"]
-        TI["Trivy<br/><small>image</small>"]
-        CK["Checkov<br/><small>IaC</small>"]
-        TH["TruffleHog<br/><small>git history</small>"]
-        DC["OWASP DC<br/><small>SCA</small>"]
+        SG["Semgrep<br/>SAST"]
+        TF["Trivy<br/>files"]
+        TI["Trivy<br/>image"]
+        CK["Checkov<br/>IaC"]
+        TH["TruffleHog<br/>secrets"]
+        DC["OWASP DC<br/>SCA"]
     end
 
-    SC --> NORM["<b>normalise</b><br/>6 parsers → one 41-field schema"]
-    NORM --> AGG["<b>aggregate</b><br/>fingerprint dedup + cross-validation"]
-    AGG --> COMP["<b>compliance</b><br/>findings → PCI-DSS v4.0 requirements"]
-    COMP --> GATE{"<b>gate</b><br/>policy decision"}
+    SC --> NORM["normalise<br/>6 parsers, one 41-field schema"]
+    NORM --> AGG["aggregate<br/>fingerprint dedup + cross-validation"]
+    AGG --> COMP["compliance<br/>PCI-DSS v4.0 mapping"]
+    COMP --> GATE{"gate"}
 
-    GATE -->|"exit 0"| OK["✅ merge proceeds"]
-    GATE -->|"exit 1"| NO["⛔ merge blocked"]
-    GATE -->|"exit 2"| ERR["⚠️ could not evaluate"]
+    GATE -->|"exit 0"| OK["merge proceeds"]
+    GATE -->|"exit 1"| NO["merge blocked"]
+    GATE -->|"exit 2"| ERR["could not evaluate"]
 
-    AGG --> DB[("SQLite store<br/>triage persists by fingerprint")]
-    DB --> UI["📊 dashboard + read API"]
+    AGG --> DB[("SQLite store<br/>triage persists")]
+    DB --> UI["dashboard + read API"]
 
     classDef stage fill:#e0e7ff,stroke:#4338ca,color:#111
     classDef good  fill:#dcfce7,stroke:#15803d,color:#111
@@ -208,20 +213,18 @@ shipped this week.
 Three scanners find the same hardcoded AWS key. None of them describes it the
 same way:
 
+| Scanner | Reports it as | Disagrees about |
+|---|---|---|
+| Semgrep | `/scan/src/payment_api.py:27` | rule id derived from the config path |
+| Trivy | `/scan/src/payment_api.py:27` | its own severity scale |
+| TruffleHog | `src/payment_api.py:27` | host-relative path, no mount prefix |
+
 ```mermaid
 flowchart LR
-    A["<b>Semgrep</b><br/>/scan/src/payment_api.py:27<br/><small>rule id from config path</small>"]
-    B["<b>Trivy</b><br/>/scan/src/payment_api.py:27<br/><small>own severity scale</small>"]
-    C["<b>TruffleHog</b><br/>src/payment_api.py:27<br/><small>host-relative path</small>"]
-
-    FP{{"<b>SHA-256 fingerprint</b><br/>canonical path · vulnerability class<br/>line bucket ÷5 · CVE + package name"}}
-
-    ONE["<b>1 finding</b><br/>corroborated by 3 independent scanners<br/>→ promoted, not filtered"]
-
-    A --> FP
-    B --> FP
-    C --> FP
-    FP ==> ONE
+    A["Semgrep"] --> FP
+    B["Trivy"] --> FP
+    C["TruffleHog"] --> FP
+    FP{{"SHA-256<br/>fingerprint"}} ==> ONE["1 finding<br/>3 scanners agree<br/>promoted, not filtered"]
 
     classDef raw fill:#f1f5f9,stroke:#64748b,color:#111
     classDef key fill:#ede9fe,stroke:#6d28d9,stroke-width:2px,color:#111
