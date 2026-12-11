@@ -1,0 +1,264 @@
+# =============================================================================
+# FinVault — Docker Compose: Scanner Orchestration (Local Development)
+# =============================================================================
+# Phase:      Phase 1 — Foundation & CI/CD Pipeline Setup
+# Purpose:    Run all 5 security scanners locally using Docker Compose
+# Usage:      docker compose -f docker-compose.scanners.yml up
+#
+# This file orchestrates the same scanning pipeline that runs in GitHub
+# Actions, but locally on the developer's machine. Useful for:
+#   - Testing scanner configurations before pushing
+#   - Running ad-hoc scans without waiting for CI
+#   - Verifying normalisation/aggregation logic
+#
+# Volume Mounts:
+#   - ./target-repo  →  /scan    (code to scan)
+#   - ./scan-output  →  /output  (scanner results)
+# =============================================================================
+
+services:
+
+  # ═══════════════════════════════════════════════════════════
+  # SCANNER SERVICES — All run in parallel via `depends_on`
+  # ═══════════════════════════════════════════════════════════
+
+  semgrep:
+    build:
+      context: ./scanners/semgrep
+      dockerfile: Dockerfile
+    container_name: finvault-semgrep
+    volumes:
+      - ${TARGET_REPO_PATH:-./target-repo}:/scan:ro
+      - ./scan-output:/output
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: "2.0"
+    restart: "no"
+    labels:
+      - "finvault.component=scanner"
+      - "finvault.scanner=semgrep"
+
+  trivy:
+    build:
+      context: ./scanners/trivy
+      dockerfile: Dockerfile
+    container_name: finvault-trivy
+    volumes:
+      - ${TARGET_REPO_PATH:-./target-repo}:/scan:ro
+      - ./scan-output:/output
+      # Persist the ~113 MB vulnerability DB between runs. Without this
+      # named volume Trivy re-downloads it on every single invocation.
+      - finvault-trivy-cache:/root/.cache/trivy
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1.0"
+    restart: "no"
+    labels:
+      - "finvault.component=scanner"
+      - "finvault.scanner=trivy"
+
+  # Second Trivy pass, against the built container image rather than the
+  # source tree. Source scanning cannot see what the base image contributes,
+  # and the base image is usually where the CVE count actually lives.
+  #
+  # The image is supplied as a tarball rather than by mounting the Docker
+  # socket. Mounting the socket would give this container control of the
+  # host's Docker daemon, which is a poor trade for a scanner. Produce the
+  # tarball first with:  scripts/build_target_image.sh
+  trivy-image:
+    build:
+      context: ./scanners/trivy
+      dockerfile: Dockerfile
+    container_name: finvault-trivy-image
+    # Both Trivy services share one cache volume. Started in parallel on a
+    # cold cache they each download the same ~120 MB database, competing for
+    # bandwidth and racing to write the same files. Waiting for the
+    # filesystem scan means the image scan finds the database already there.
+    depends_on:
+      trivy:
+        condition: service_completed_successfully
+    entrypoint:
+      - sh
+      - -c
+      - |
+        if [ -f /input/target-image.tar ]; then
+          echo "Scanning container image tarball..."
+          trivy image \
+            --input /input/target-image.tar \
+            --format json \
+            --output /output/trivy-image-results.json \
+            --severity CRITICAL,HIGH,MEDIUM,LOW \
+            --timeout 20m \
+          || echo "Trivy image scan failed (exit $?)."
+        else
+          echo "No /input/target-image.tar found - skipping image scan."
+          echo "Run scripts/build_target_image.sh to enable it."
+        fi
+        # Always leave a well-formed file behind. A failed scan that writes
+        # nothing is indistinguishable to the normaliser from a scanner that
+        # was never run, and the aggregate stage would silently proceed as
+        # though the image had been checked.
+        if [ ! -s /output/trivy-image-results.json ]; then
+          echo "Writing empty result set."
+          printf '{"SchemaVersion":2,"Results":[]}' > /output/trivy-image-results.json
+        fi
+    volumes:
+      - ./scan-output:/output
+      - ./scan-output:/input:ro
+      - finvault-trivy-cache:/root/.cache/trivy
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1.0"
+    restart: "no"
+    labels:
+      - "finvault.component=scanner"
+      - "finvault.scanner=trivy-image"
+
+  checkov:
+    build:
+      context: ./scanners/checkov
+      dockerfile: Dockerfile
+    container_name: finvault-checkov
+    volumes:
+      - ${TARGET_REPO_PATH:-./target-repo}:/scan:ro
+      - ./scan-output:/output
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1.0"
+    restart: "no"
+    labels:
+      - "finvault.component=scanner"
+      - "finvault.scanner=checkov"
+
+  trufflehog:
+    build:
+      context: ./scanners/trufflehog
+      dockerfile: Dockerfile
+    container_name: finvault-trufflehog
+    volumes:
+      - ${TARGET_REPO_PATH:-./target-repo}:/scan:ro
+      - ./scan-output:/output
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "1.0"
+    restart: "no"
+    labels:
+      - "finvault.component=scanner"
+      - "finvault.scanner=trufflehog"
+
+  owasp-dc:
+    build:
+      context: ./scanners/owasp-dc
+      dockerfile: Dockerfile
+    container_name: finvault-owasp-dc
+    environment:
+      # Optional but strongly recommended. Without a key the NVD update
+      # pulls ~400,000 records and routinely takes over an hour; with one
+      # it completes in a few minutes. Get a free key at:
+      #   https://nvd.nist.gov/developers/request-an-api-key
+      # Then export NVD_API_KEY before running compose.
+      NVD_API_KEY: ${NVD_API_KEY:-}
+    volumes:
+      - ${TARGET_REPO_PATH:-./target-repo}:/scan:ro
+      - ./scan-output:/output
+      # Persist the NVD dataset between runs — this is the single biggest
+      # determinant of how long this scanner takes.
+      - finvault-nvd-cache:/usr/share/dependency-check/data
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: "2.0"
+    restart: "no"
+    labels:
+      - "finvault.component=scanner"
+      - "finvault.scanner=owasp-dc"
+
+  # ═══════════════════════════════════════════════════════════
+  # NORMALISE & AGGREGATE — Runs after all scanners complete
+  # ═══════════════════════════════════════════════════════════
+
+  normalise:
+    image: python:3.11-slim
+    container_name: finvault-normalise
+    depends_on:
+      semgrep:
+        condition: service_completed_successfully
+      trivy:
+        condition: service_completed_successfully
+      trivy-image:
+        condition: service_completed_successfully
+      checkov:
+        condition: service_completed_successfully
+      trufflehog:
+        condition: service_completed_successfully
+      owasp-dc:
+        condition: service_completed_successfully
+    volumes:
+      - ./pipeline:/app/pipeline:ro
+      - ./scan-output:/app/scan-output
+    working_dir: /app
+    command: >
+      sh -c "pip install --quiet -r pipeline/requirements.txt && python pipeline/normalise_results.py --output-dir /app/scan-output --validate --verbose"
+    restart: "no"
+    labels:
+      - "finvault.component=pipeline"
+      - "finvault.stage=normalise"
+
+  aggregate:
+    image: python:3.11-slim
+    container_name: finvault-aggregate
+    depends_on:
+      normalise:
+        condition: service_completed_successfully
+    volumes:
+      - ./pipeline:/app/pipeline:ro
+      - ./scan-output:/app/scan-output
+    working_dir: /app
+    command: >
+      sh -c "pip install --quiet -r pipeline/requirements.txt && python pipeline/aggregate_results.py --input /app/scan-output/finvault_normalised_results.json --output /app/scan-output/finvault_aggregated_report.json --repository local-scan --branch local --verbose"
+    restart: "no"
+    labels:
+      - "finvault.component=pipeline"
+      - "finvault.stage=aggregate"
+
+  # ═══════════════════════════════════════════════════════════
+  # REPORT GENERATION — Runs after aggregation
+  # ═══════════════════════════════════════════════════════════
+
+  report:
+    image: python:3.11-slim
+    container_name: finvault-report
+    depends_on:
+      aggregate:
+        condition: service_completed_successfully
+    volumes:
+      - ./pipeline:/app/pipeline:ro
+      - ./scan-output:/app/scan-output
+    working_dir: /app
+    command: >
+      sh -c "pip install --quiet -r pipeline/requirements.txt && python pipeline/generate_report.py --input /app/scan-output/finvault_aggregated_report.json --output-dir /app/scan-output --verbose"
+    restart: "no"
+    labels:
+      - "finvault.component=pipeline"
+      - "finvault.stage=report"
+
+# =============================================================================
+# NAMED VOLUMES — Scanner database caches
+# =============================================================================
+# Trivy and OWASP Dependency-Check both maintain large local vulnerability
+# databases. Declaring them as named volumes is what makes repeat runs fast:
+# the first run populates the cache, every later run reuses it.
+volumes:
+  finvault-trivy-cache:
+  finvault-nvd-cache:

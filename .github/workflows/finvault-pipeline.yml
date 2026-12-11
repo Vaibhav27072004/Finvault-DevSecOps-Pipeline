@@ -1,0 +1,474 @@
+# =============================================================================
+# FinVault — CI/CD Security Scanning Pipeline
+# =============================================================================
+# Phase:      Phase 1 — Foundation & CI/CD Pipeline Setup
+# Trigger:    Push to main/develop OR Pull Request
+# Execution:  5 security scanners in parallel → normalise → aggregate
+# Duration:   ~5-8 minutes for 50K LOC codebase
+#
+# Architecture:
+#   ┌──────────────────────────────────────────────────────────┐
+#   │  Trigger (push/PR)                                       │
+#   ├──────────┬──────────┬──────────┬──────────┬─────────────┤
+#   │ Semgrep  │  Trivy   │ Checkov  │TruffleHog│  OWASP DC   │
+#   │  (SAST)  │ (Images) │  (IaC)   │(Secrets) │   (SCA)     │
+#   ├──────────┴──────────┴──────────┴──────────┴─────────────┤
+#   │  Normalise & Aggregate                                   │
+#   ├──────────────────────────────────────────────────────────┤
+#   │  Upload Results / Post to Backend API                    │
+#   └──────────────────────────────────────────────────────────┘
+#
+# AWS Readiness:
+#   - Results are uploaded as GitHub Actions artifacts
+#   - Future: POST to FinVault Backend API on AWS
+#   - OIDC authentication ready for ECR push (see build-and-push.yml)
+# =============================================================================
+
+name: FinVault Security Scan Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:  # Manual trigger
+
+  # A dependency that is clean today becomes vulnerable the moment a CVE is
+  # published against it. Push-triggered scanning alone never notices, because
+  # nothing in the repository changed. This nightly run re-scans the default
+  # branch against the current vulnerability databases so newly disclosed CVEs
+  # surface without waiting for someone to open a pull request.
+  schedule:
+    - cron: "0 3 * * *"
+
+# Cancel in-progress runs for the same branch
+concurrency:
+  group: finvault-scan-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SCAN_OUTPUT_DIR: scan-output
+  PYTHON_VERSION: "3.11"
+  # Path to the custom Semgrep ruleset, shared with the scanner container
+  # at scanners/semgrep/config/semgrep-rules.yml.
+  SEMGREP_RULES: scanners/semgrep/config/semgrep-rules.yml
+  # Directory to scan. Defaults to the whole repository; override to pin
+  # scanning to a subdirectory (e.g. "target-repo" for the demo fixture).
+  SCAN_TARGET: "."
+
+jobs:
+  # ═══════════════════════════════════════════════════════════════
+  # SCANNER JOBS — Run all 5 scanners in parallel
+  # ═══════════════════════════════════════════════════════════════
+
+  semgrep:
+    name: "🔍 Semgrep (SAST)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: returntocorp/semgrep:1.75.0
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run Semgrep scan
+        # NOTE: "--config auto" is deliberately NOT used here. It fetches the
+        # community registry, which requires "--metrics on"; combining it with
+        # "--metrics off" makes Semgrep exit without scanning anything. The
+        # custom FinVault ruleset is the single source of truth.
+        run: |
+          mkdir -p ${{ env.SCAN_OUTPUT_DIR }}
+          semgrep scan \
+            --config ${{ env.SEMGREP_RULES }} \
+            --sarif \
+            --output ${{ env.SCAN_OUTPUT_DIR }}/semgrep-results.sarif \
+            --metrics off \
+            --timeout 300 \
+            --max-target-bytes 1000000 \
+            ${{ env.SCAN_TARGET }} \
+          || true
+        continue-on-error: true
+
+      - name: Upload Semgrep results
+        uses: actions/upload-artifact@v4
+        with:
+          name: semgrep-results
+          path: ${{ env.SCAN_OUTPUT_DIR }}/semgrep-results.sarif
+          retention-days: 30
+
+  trivy:
+    name: "🐋 Trivy (Container/Deps)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run Trivy scan
+        uses: aquasecurity/trivy-action@0.24.0
+        with:
+          scan-type: "fs"
+          scan-ref: ${{ env.SCAN_TARGET }}
+          format: "json"
+          output: "${{ env.SCAN_OUTPUT_DIR }}/trivy-results.json"
+          severity: "CRITICAL,HIGH,MEDIUM,LOW"
+          # Match the scanner container: vulnerabilities, secrets AND
+          # misconfigurations are all parsed by TrivyParser.
+          scanners: "vuln,secret,misconfig"
+          exit-code: "0"  # Don't fail the pipeline
+
+      - name: Upload Trivy results
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-results
+          path: ${{ env.SCAN_OUTPUT_DIR }}/trivy-results.json
+          retention-days: 30
+
+  # Scanning the source tree cannot see what the base image contributes, and
+  # the base image is usually where most of the CVE count actually lives.
+  # This job builds the image that would ship and scans that.
+  trivy-image:
+    name: "📦 Trivy (Container Image)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Locate Dockerfile
+        id: dockerfile
+        run: |
+          if [ -f "${{ env.SCAN_TARGET }}/infra/Dockerfile" ]; then
+            echo "path=${{ env.SCAN_TARGET }}/infra/Dockerfile" >> $GITHUB_OUTPUT
+            echo "found=true" >> $GITHUB_OUTPUT
+          elif [ -f "${{ env.SCAN_TARGET }}/Dockerfile" ]; then
+            echo "path=${{ env.SCAN_TARGET }}/Dockerfile" >> $GITHUB_OUTPUT
+            echo "found=true" >> $GITHUB_OUTPUT
+          else
+            echo "found=false" >> $GITHUB_OUTPUT
+            echo "No Dockerfile found - image scan will be skipped."
+          fi
+
+      - name: Build image
+        if: steps.dockerfile.outputs.found == 'true'
+        run: |
+          docker build \
+            --file "${{ steps.dockerfile.outputs.path }}" \
+            --tag finvault-target:scan \
+            "${{ env.SCAN_TARGET }}"
+        continue-on-error: true
+
+      - name: Scan image
+        if: steps.dockerfile.outputs.found == 'true'
+        uses: aquasecurity/trivy-action@0.24.0
+        with:
+          scan-type: "image"
+          image-ref: "finvault-target:scan"
+          format: "json"
+          output: "${{ env.SCAN_OUTPUT_DIR }}/trivy-image-results.json"
+          severity: "CRITICAL,HIGH,MEDIUM,LOW"
+          exit-code: "0"
+        continue-on-error: true
+
+      # The normaliser treats a missing input as "scanner did not run", so an
+      # empty result keeps the aggregate stage unambiguous either way.
+      - name: Ensure result file exists
+        if: always()
+        run: |
+          mkdir -p ${{ env.SCAN_OUTPUT_DIR }}
+          if [ ! -s ${{ env.SCAN_OUTPUT_DIR }}/trivy-image-results.json ]; then
+            printf '{"SchemaVersion":2,"Results":[]}' \
+              > ${{ env.SCAN_OUTPUT_DIR }}/trivy-image-results.json
+          fi
+
+      - name: Upload Trivy image results
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-image-results
+          path: ${{ env.SCAN_OUTPUT_DIR }}/trivy-image-results.json
+          retention-days: 30
+
+  checkov:
+    name: "🏗️ Checkov (IaC)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run Checkov scan
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: ${{ env.SCAN_TARGET }}
+          output_format: json
+          output_file_path: ${{ env.SCAN_OUTPUT_DIR }}
+          soft_fail: true
+          quiet: true
+          compact: true
+
+      - name: Upload Checkov results
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkov-results
+          path: ${{ env.SCAN_OUTPUT_DIR }}/results_json.json
+          retention-days: 30
+
+  trufflehog:
+    name: "🔑 TruffleHog (Secrets)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Full history for secret scanning
+
+      # The TruffleHog GitHub Action does not expose its JSONL output as a
+      # file, and the `trufflehog` binary is not present on the runner image,
+      # so the previous "capture stdout" step always fell through to an empty
+      # array. Run the official container image directly instead — the same
+      # image the Docker Compose pipeline uses — and write real JSONL.
+      - name: Run TruffleHog scan
+        run: |
+          mkdir -p ${{ env.SCAN_OUTPUT_DIR }}
+          docker run --rm \
+            -v "${{ github.workspace }}:/scan:ro" \
+            ghcr.io/trufflesecurity/trufflehog:v3.78.1 \
+            filesystem /scan/${{ env.SCAN_TARGET }} \
+            --json \
+            --no-verification \
+            > ${{ env.SCAN_OUTPUT_DIR }}/trufflehog-results.json \
+          || true
+          # Guarantee the file exists so the normaliser always has an input
+          if [ ! -f ${{ env.SCAN_OUTPUT_DIR }}/trufflehog-results.json ]; then
+            : > ${{ env.SCAN_OUTPUT_DIR }}/trufflehog-results.json
+          fi
+          echo "TruffleHog findings: $(wc -l < ${{ env.SCAN_OUTPUT_DIR }}/trufflehog-results.json)"
+        continue-on-error: true
+
+      - name: Upload TruffleHog results
+        uses: actions/upload-artifact@v4
+        with:
+          name: trufflehog-results
+          path: ${{ env.SCAN_OUTPUT_DIR }}/trufflehog-results.json
+          retention-days: 30
+
+  owasp-dc:
+    name: "📦 OWASP Dependency-Check (SCA)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Cache the NVD dataset between runs. Without a warm cache AND an API
+      # key, the initial NVD download is ~400,000 records and routinely
+      # exceeds an hour, which is what made this job unusable before.
+      # Add an NVD_API_KEY repository secret (free, from nvd.nist.gov) to
+      # cut the update to a few minutes.
+      - name: Cache NVD database
+        uses: actions/cache@v4
+        with:
+          path: ~/.dependency-check/data
+          key: nvd-data-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            nvd-data-${{ runner.os }}-
+
+      - name: Run OWASP Dependency-Check
+        uses: dependency-check/Dependency-Check_Action@main
+        with:
+          project: "FinVault-Target"
+          path: ${{ env.SCAN_TARGET }}
+          format: "JSON"
+          out: "${{ env.SCAN_OUTPUT_DIR }}"
+          args: >
+            --failOnCVSS 11
+            --enableExperimental
+            --disableRetireJS
+            --data /usr/share/dependency-check/data
+            ${{ secrets.NVD_API_KEY != '' && format('--nvdApiKey {0}', secrets.NVD_API_KEY) || '' }}
+        continue-on-error: true
+
+      - name: Upload OWASP-DC results
+        uses: actions/upload-artifact@v4
+        with:
+          name: owasp-dc-results
+          path: ${{ env.SCAN_OUTPUT_DIR }}/dependency-check-report.json
+          retention-days: 30
+
+  # ═══════════════════════════════════════════════════════════════
+  # NORMALISE & AGGREGATE — Runs after all scanners complete
+  # ═══════════════════════════════════════════════════════════════
+
+  normalise-and-aggregate:
+    name: "🧩 Normalise & Aggregate Results"
+    runs-on: ubuntu-latest
+    needs: [semgrep, trivy, trivy-image, checkov, trufflehog, owasp-dc]
+    if: always()  # Run even if some scanners fail
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install pipeline dependencies
+        run: pip install -r pipeline/requirements.txt
+
+      # Restore the scan history from previous runs on this branch. Without
+      # this the database starts empty every time, so triage verdicts never
+      # carry forward and a finding dismissed as a false positive blocks the
+      # next merge all over again. The cache is also what accumulates the
+      # labelled findings Phase 2's triage classifier will train on.
+      - name: Restore scan history
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.SCAN_OUTPUT_DIR }}/finvault_history.db
+          key: finvault-history-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            finvault-history-${{ github.ref_name }}-
+            finvault-history-
+
+      - name: Download all scanner results
+        uses: actions/download-artifact@v4
+        with:
+          path: ${{ env.SCAN_OUTPUT_DIR }}
+          merge-multiple: true
+
+      - name: List downloaded results
+        run: |
+          echo "=== Scanner output files ==="
+          ls -la ${{ env.SCAN_OUTPUT_DIR }}/ || echo "No files found"
+
+      - name: Run normalisation
+        run: |
+          python pipeline/normalise_results.py \
+            --output-dir ${{ env.SCAN_OUTPUT_DIR }} \
+            --result-file finvault_normalised_results.json \
+            --validate \
+            --verbose
+
+      - name: Run aggregation
+        run: |
+          python pipeline/aggregate_results.py \
+            --input ${{ env.SCAN_OUTPUT_DIR }}/finvault_normalised_results.json \
+            --output ${{ env.SCAN_OUTPUT_DIR }}/finvault_aggregated_report.json \
+            --repository ${{ github.repository }} \
+            --branch ${{ github.ref_name }} \
+            --commit ${{ github.sha }} \
+            --history-db ${{ env.SCAN_OUTPUT_DIR }}/finvault_history.db \
+            --verbose
+
+      - name: Generate vulnerability report
+        run: |
+          python pipeline/generate_report.py \
+            --input ${{ env.SCAN_OUTPUT_DIR }}/finvault_aggregated_report.json \
+            --output-dir ${{ env.SCAN_OUTPUT_DIR }} \
+            --verbose
+
+      - name: Upload aggregated report
+        uses: actions/upload-artifact@v4
+        with:
+          name: finvault-aggregated-report
+          path: |
+            ${{ env.SCAN_OUTPUT_DIR }}/finvault_normalised_results.json
+            ${{ env.SCAN_OUTPUT_DIR }}/finvault_aggregated_report.json
+            ${{ env.SCAN_OUTPUT_DIR }}/finvault_vulnerability_report.html
+            ${{ env.SCAN_OUTPUT_DIR }}/finvault_vulnerability_report.md
+          retention-days: 90
+
+      # The comment body is built by generate_report.py, where the finding
+      # data lives and where it can be unit tested. Previously it was
+      # assembled inline here and showed only severity counts, which tells a
+      # developer nothing about what to change.
+      - name: Post scan summary as PR comment
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const bodyPath = '${{ env.SCAN_OUTPUT_DIR }}/finvault_pr_comment.md';
+
+            if (!fs.existsSync(bodyPath)) {
+              core.warning('No PR comment body found; skipping comment.');
+              return;
+            }
+
+            const body = fs.readFileSync(bodyPath, 'utf8');
+            const marker = '<!-- finvault-scan-report -->';
+
+            // Update the existing FinVault comment rather than adding a new
+            // one on every push, which would bury the conversation.
+            const { data: comments } = await github.rest.issues.listComments({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+            });
+            const existing = comments.find(
+              c => c.body && c.body.includes(marker)
+            );
+
+            const payload = [marker, body].join("\n");
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body: payload,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                issue_number: context.issue.number,
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                body: payload,
+              });
+            }
+
+      - name: Write job summary
+        if: always()
+        run: |
+          if [ -f ${{ env.SCAN_OUTPUT_DIR }}/finvault_pr_comment.md ]; then
+            cat ${{ env.SCAN_OUTPUT_DIR }}/finvault_pr_comment.md >> $GITHUB_STEP_SUMMARY
+          fi
+
+      # Record the scan so findings accumulate across runs. Triage verdicts
+      # are keyed by fingerprint and carry forward, which is also what builds
+      # the labelled dataset the Phase 2 triage classifier needs.
+      - name: Record scan history
+        run: |
+          python pipeline/store.py record \
+            --input ${{ env.SCAN_OUTPUT_DIR }}/finvault_aggregated_report.json \
+            --db ${{ env.SCAN_OUTPUT_DIR }}/finvault_history.db
+        continue-on-error: true
+
+      - name: Upload scan history
+        uses: actions/upload-artifact@v4
+        with:
+          name: finvault-scan-history
+          path: ${{ env.SCAN_OUTPUT_DIR }}/finvault_history.db
+          retention-days: 90
+        continue-on-error: true
+
+      # ═══════════════════════════════════════════════════════════════
+      # SECURITY GATE — the only step permitted to fail the workflow
+      # ═══════════════════════════════════════════════════════════════
+      # Every step above is soft-fail on purpose: a scanner that errors
+      # should not hide the findings the others produced. The decision about
+      # whether this change is allowed to merge belongs here, in one place,
+      # under one policy.
+      #
+      # FINVAULT_GATE_POLICY controls strictness. Default "balanced" blocks
+      # on CRITICAL, or on HIGH that two or more independent scanners agree
+      # on. Set it to "none" while onboarding a team, so findings become
+      # visible before they start blocking merges.
+      - name: Security gate
+        run: |
+          python pipeline/policy.py \
+            --input ${{ env.SCAN_OUTPUT_DIR }}/finvault_aggregated_report.json \
+            --fail-on ${{ vars.FINVAULT_GATE_POLICY || 'balanced' }} \
+            --output ${{ env.SCAN_OUTPUT_DIR }}/finvault_gate_verdict.json

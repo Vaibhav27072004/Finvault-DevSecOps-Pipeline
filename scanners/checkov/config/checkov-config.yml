@@ -1,0 +1,48 @@
+# =============================================================================
+# FinVault — Checkov Configuration
+# =============================================================================
+# Reference: https://www.checkov.io/2.Basics/CLI%20Command%20Reference.html
+# =============================================================================
+
+# Frameworks to scan
+framework:
+  - terraform
+  - kubernetes
+  - dockerfile
+  - cloudformation
+  - helm
+  - github_actions
+
+# Don't fail the pipeline (handled by FinVault's risk scoring)
+soft-fail: true
+
+# Compact output (less noise)
+compact: true
+
+# Skip specific checks if needed (currently none skipped)
+# skip-check:
+#   - CKV_AWS_1  # Example: skip specific check
+
+# PCI-DSS focused checks (Checkov built-in)
+# These check IDs map to PCI-DSS requirements
+check:
+  # Requirement 1 — Network Security Controls
+  - CKV_AWS_23   # Security group unrestricted ingress
+  - CKV_AWS_24   # Security group unrestricted SSH
+  - CKV_AWS_25   # Security group unrestricted RDP
+  # Requirement 3 — Data Protection
+  - CKV_AWS_17   # RDS encryption at rest
+  - CKV_AWS_19   # S3 bucket encryption
+  - CKV_AWS_27   # SQS encryption
+  # Requirement 7 — Access Control
+  - CKV_AWS_40   # IAM policy overly permissive
+  - CKV_AWS_61   # IAM admin access
+  - CKV_AWS_62   # IAM wildcard actions
+  # Requirement 10 — Logging & Monitoring
+  - CKV_AWS_18   # S3 access logging
+  - CKV_AWS_48   # CloudTrail enabled
+  - CKV_AWS_50   # CloudTrail log validation
+  # Docker security
+  - CKV_DOCKER_1   # Non-root user
+  - CKV_DOCKER_2   # Health check defined
+  - CKV_DOCKER_3   # No ADD instruction

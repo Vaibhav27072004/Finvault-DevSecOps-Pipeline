@@ -1,0 +1,1297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FinVault — Security Posture</title>
+<!--
+  FinVault dashboard.
+
+  Self-contained on purpose: no external fonts, no CDN libraries, no build
+  step. Charts are hand-drawn SVG. The page therefore renders correctly with
+  no network connection, which matters when it is shown on an unfamiliar
+  network. It is served by pipeline/api.py at the same origin as the API, so
+  there are no cross-origin requests either.
+-->
+<style>
+  :root{
+    --bg:#f5f7fa;
+    --surface:#ffffff;
+    --surface-2:#fafbfd;
+    --border:#e2e8f0;
+    --border-strong:#cbd5e1;
+    --ink:#0f172a;
+    --ink-2:#334155;
+    --muted:#64748b;
+    --faint:#94a3b8;
+    --nav:#0f1b2d;
+    --nav-2:#16263d;
+    --accent:#2563eb;
+    --accent-soft:#eff4ff;
+    --critical:#dc2626;
+    --high:#ea580c;
+    --medium:#ca8a04;
+    --low:#16a34a;
+    --info:#64748b;
+    --ok:#16a34a;
+    --shadow:0 1px 2px rgba(15,23,42,.05), 0 4px 12px rgba(15,23,42,.05);
+    --shadow-lg:0 10px 40px rgba(15,23,42,.14);
+    --r:10px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--bg); color:var(--ink);
+    font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,
+         "Helvetica Neue",Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .mono{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,
+        "Liberation Mono",monospace}
+
+  /* ---------- top bar ---------- */
+  header{
+    background:linear-gradient(180deg,var(--nav),var(--nav-2));
+    color:#fff; padding:0 26px; position:sticky; top:0; z-index:50;
+    box-shadow:0 1px 0 rgba(255,255,255,.06), 0 6px 20px rgba(15,23,42,.18);
+  }
+  .bar{display:flex; align-items:center; gap:22px; height:62px}
+  .brand{display:flex; align-items:center; gap:11px; font-size:17px;
+         font-weight:650; letter-spacing:-.01em}
+  .mark{
+    width:30px;height:30px;border-radius:8px;display:grid;place-items:center;
+    background:linear-gradient(135deg,#2563eb,#1d4ed8);
+    box-shadow:0 2px 8px rgba(37,99,235,.45); flex:none;
+  }
+  .mark svg{width:17px;height:17px}
+  .brand small{display:block;font-size:10.5px;font-weight:500;opacity:.62;
+               letter-spacing:.05em;text-transform:uppercase;margin-top:1px}
+  nav{display:flex; gap:3px; margin-left:12px}
+  nav button{
+    background:none;border:0;color:#cbd5e1;font:inherit;font-weight:550;
+    font-size:13.5px;padding:8px 15px;border-radius:7px;cursor:pointer;
+    transition:background .14s,color .14s;
+  }
+  nav button:hover{background:rgba(255,255,255,.08); color:#fff}
+  nav button[aria-selected="true"]{background:rgba(255,255,255,.14); color:#fff}
+  .bar-right{margin-left:auto; display:flex; align-items:center; gap:14px}
+  .scan-meta{text-align:right; line-height:1.3}
+  .scan-meta b{font-size:12.5px;font-weight:600}
+  .scan-meta span{display:block;font-size:11px;color:#8da2bd}
+  .btn{
+    background:rgba(255,255,255,.1); border:1px solid rgba(255,255,255,.16);
+    color:#fff; font:inherit; font-size:13px; font-weight:550;
+    padding:7px 14px; border-radius:7px; cursor:pointer;
+    transition:background .14s;
+  }
+  .btn:hover{background:rgba(255,255,255,.2)}
+
+  /* ---------- layout ---------- */
+  main{max-width:1500px; margin:0 auto; padding:24px 26px 64px}
+  .panel{display:none}
+  .panel.on{display:block}
+  .grid{display:grid; gap:16px}
+  .cards{grid-template-columns:repeat(auto-fit,minmax(176px,1fr)); margin-bottom:18px}
+  .two{grid-template-columns:1.25fr 1fr}
+  @media(max-width:1080px){.two{grid-template-columns:1fr}}
+
+  .card{
+    background:var(--surface); border:1px solid var(--border);
+    border-radius:var(--r); box-shadow:var(--shadow);
+  }
+  .card-h{
+    padding:15px 18px 0; display:flex; align-items:baseline; gap:10px;
+  }
+  .card-h h3{margin:0; font-size:13px; font-weight:650; letter-spacing:.01em}
+  .card-h .sub{font-size:11.5px;color:var(--muted);margin-left:auto}
+  .card-b{padding:15px 18px 18px}
+
+  /* ---------- KPI ---------- */
+  .kpi{padding:16px 18px; position:relative; overflow:hidden}
+  .kpi .lab{font-size:11px;font-weight:650;letter-spacing:.07em;
+            text-transform:uppercase;color:var(--muted)}
+  .kpi .val{font-size:31px;font-weight:680;letter-spacing:-.025em;
+            margin:7px 0 2px; line-height:1}
+  .kpi .fine{font-size:11.5px;color:var(--muted)}
+  .kpi .rail{position:absolute;left:0;top:0;bottom:0;width:3px}
+
+  /* ---------- bars ---------- */
+  .bars{display:flex;flex-direction:column;gap:9px}
+  /* Wide enough for "OWASP Dependency Check", the longest scanner name. */
+  .brow{display:grid;grid-template-columns:152px 1fr 52px;align-items:center;gap:11px}
+  .brow .nm{font-size:12.5px;color:var(--ink-2);white-space:nowrap;
+            overflow:hidden;text-overflow:ellipsis}
+  /* A row that leads somewhere says so on hover rather than only on click. */
+  .brow.go{cursor:pointer;border-radius:6px;margin:0 -8px;padding:2px 8px;
+           transition:background .12s}
+  .brow.go:hover{background:#f1f5f9}
+  .brow.go:hover .nm{color:var(--accent)}
+  /* Both are <span> in the renderer, and an inline box ignores width and
+     height outright -- which drew every bar at zero however large the
+     count was, with the correct number sitting next to it. The minimum
+     width keeps a non-zero count visible rather than rounding it away. */
+  .track{display:block;height:9px;background:#eef2f7;border-radius:5px;
+         overflow:hidden}
+  .fill{display:block;height:100%;min-width:3px;border-radius:5px;
+        transition:width .55s cubic-bezier(.3,.9,.3,1)}
+  .brow .ct{font-size:12.5px;font-weight:620;text-align:right;
+            font-variant-numeric:tabular-nums}
+
+  /* ---------- badges ---------- */
+  .sev{
+    display:inline-block;padding:2.5px 9px;border-radius:999px;
+    font-size:10.5px;font-weight:700;letter-spacing:.05em;color:#fff;
+  }
+  .sev.CRITICAL{background:var(--critical)}
+  .sev.HIGH{background:var(--high)}
+  .sev.MEDIUM{background:var(--medium)}
+  .sev.LOW{background:var(--low)}
+  .sev.INFO{background:var(--info)}
+  .chip{
+    display:inline-flex;align-items:center;gap:5px;padding:2.5px 9px;
+    border-radius:999px;font-size:10.5px;font-weight:650;
+    background:var(--accent-soft);color:#1d4ed8;border:1px solid #d8e3ff;
+    white-space:nowrap;
+  }
+  .chip.gray{background:#f1f5f9;color:var(--muted);border-color:var(--border)}
+  .chip.green{background:#ecfdf3;color:#15803d;border-color:#c7f0d8}
+  .chip.red{background:#fef2f2;color:#b91c1c;border-color:#fcd9d9}
+  .chip.amber{background:#fffbeb;color:#a16207;border-color:#fde9b8}
+
+  /* ---------- table ---------- */
+  .tools{display:flex;flex-wrap:wrap;gap:9px;align-items:center;
+         padding:14px 18px;border-bottom:1px solid var(--border)}
+  select,input[type=search]{
+    font:inherit;font-size:13px;padding:7px 11px;border:1px solid var(--border-strong);
+    border-radius:7px;background:var(--surface);color:var(--ink);outline:none;
+  }
+  select:focus,input[type=search]:focus{border-color:var(--accent);
+    box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+  input[type=search]{min-width:230px}
+  .spacer{margin-left:auto;font-size:12.5px;color:var(--muted)}
+
+  table{width:100%;border-collapse:collapse}
+  /* The wrapper must NOT be a scroll container at desktop widths. Any
+     overflow value other than visible makes it the sticky header's
+     containing block, and the 62px offset below -- meant to clear the
+     page header -- then pushes the header down over the first row
+     instead of pinning it to the top of the window. */
+  .tbl-wrap{overflow-x:visible}
+  thead th{
+    text-align:left;font-size:10.5px;font-weight:700;letter-spacing:.07em;
+    text-transform:uppercase;color:var(--muted);padding:10px 18px;
+    border-bottom:1px solid var(--border);background:var(--surface-2);
+    position:sticky;top:62px;z-index:5;
+  }
+  /* Below this width the table needs to scroll sideways, so the wrapper
+     becomes a scroll container and the header sticks to it instead. */
+  @media (max-width:1000px){
+    .tbl-wrap{overflow-x:auto}
+    thead th{top:0}
+  }
+  tbody td{padding:11px 18px;border-bottom:1px solid #eef2f7;vertical-align:middle}
+  tbody tr{cursor:pointer;transition:background .1s}
+  tbody tr:hover{background:#f8fafc}
+  tbody tr.sel{background:var(--accent-soft)}
+  .loc{font-size:12.5px;color:var(--ink-2)}
+  .loc b{font-weight:600;color:var(--ink)}
+  .ttl{font-size:12.5px;color:var(--muted);max-width:420px;
+       overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+  .pager{display:flex;gap:9px;align-items:center;justify-content:center;
+         padding:14px}
+  .pager button{
+    font:inherit;font-size:13px;padding:6px 13px;border-radius:7px;
+    border:1px solid var(--border-strong);background:var(--surface);
+    cursor:pointer;color:var(--ink-2);
+  }
+  .pager button:disabled{opacity:.42;cursor:default}
+  .pager button:not(:disabled):hover{border-color:var(--accent);color:var(--accent)}
+
+  /* ---------- drawer ---------- */
+  .scrim{position:fixed;inset:0;background:rgba(15,23,42,.34);z-index:80;
+         opacity:0;pointer-events:none;transition:opacity .18s}
+  .scrim.on{opacity:1;pointer-events:auto}
+  .drawer{
+    position:fixed;top:0;right:0;bottom:0;width:min(560px,94vw);
+    background:var(--surface);z-index:90;box-shadow:var(--shadow-lg);
+    transform:translateX(100%);transition:transform .22s cubic-bezier(.3,.9,.3,1);
+    display:flex;flex-direction:column;
+  }
+  .drawer.on{transform:none}
+  .drawer-h{padding:20px 22px;border-bottom:1px solid var(--border)}
+  .drawer-b{padding:20px 22px;overflow:auto;flex:1}
+  .drawer-f{padding:16px 22px;border-top:1px solid var(--border);
+            background:var(--surface-2)}
+  .x{position:absolute;top:16px;right:18px;background:none;border:0;
+     font-size:22px;color:var(--faint);cursor:pointer;line-height:1;padding:4px}
+  .x:hover{color:var(--ink)}
+  .back{background:none;border:0;color:var(--accent);cursor:pointer;
+        font:inherit;font-size:12px;font-weight:600;padding:0 0 9px;
+        letter-spacing:.01em}
+  .back:hover{text-decoration:underline}
+
+  /* --- drilldown lists inside the drawer --- */
+  .flist{border-top:1px solid var(--border)}
+  .fitem{display:flex;align-items:center;gap:10px;padding:9px 8px;
+         margin:0 -8px;border-bottom:1px solid #eef2f7;cursor:pointer;
+         transition:background .12s}
+  .fitem:hover{background:#f1f5f9}
+  .sevrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  .sevcount{display:flex;align-items:center;gap:7px;background:var(--surface-2);
+            border:1px solid var(--border);border-radius:8px;padding:5px 10px;
+            cursor:pointer;font:inherit;font-size:12.5px}
+  .sevcount:hover{border-color:var(--accent);background:#fff}
+  .sevcount b{font-variant-numeric:tabular-nums}
+  .linkbtn{margin-top:12px;background:none;border:0;color:var(--accent);
+           cursor:pointer;font:inherit;font-size:12.5px;font-weight:600;padding:0}
+  .linkbtn:hover{text-decoration:underline}
+  button.reqchip{cursor:pointer;font:inherit;margin-right:4px}
+  button.reqchip:hover{background:var(--accent);color:#fff;border-color:transparent}
+
+  /* --- note shown when a filter arrived via a link --- */
+  .fnote{display:flex;align-items:center;gap:12px;padding:10px 18px;
+         background:var(--accent-soft);border-bottom:1px solid var(--border);
+         font-size:12.5px;color:var(--ink-2)}
+  .fnote button{background:none;border:0;color:var(--accent);cursor:pointer;
+                font:inherit;font-weight:600;padding:0}
+  .fnote button:hover{text-decoration:underline}
+
+  .kv{display:grid;grid-template-columns:130px 1fr;gap:9px 14px;font-size:13px}
+  .kv dt{color:var(--muted);font-size:12px}
+  .kv dd{margin:0;color:var(--ink-2);word-break:break-word}
+  .snippet{
+    background:#0f1b2d;color:#e2e8f0;padding:12px 14px;border-radius:8px;
+    font-size:12px;overflow-x:auto;margin:0;
+  }
+  .sec{margin-top:22px}
+  .sec h4{margin:0 0 10px;font-size:11px;font-weight:700;letter-spacing:.07em;
+          text-transform:uppercase;color:var(--muted)}
+  .tri{display:flex;gap:8px;flex-wrap:wrap}
+  .tri button{
+    font:inherit;font-size:12.5px;font-weight:600;padding:8px 13px;
+    border-radius:7px;border:1px solid var(--border-strong);
+    background:var(--surface);cursor:pointer;color:var(--ink-2);
+    transition:all .13s;
+  }
+  .tri button:hover{border-color:var(--accent);color:var(--accent);
+                    background:var(--accent-soft)}
+  .tri button.act{background:var(--ink);color:#fff;border-color:var(--ink)}
+
+  /* ---------- misc ---------- */
+  .empty{padding:56px 20px;text-align:center;color:var(--muted)}
+  .empty svg{width:40px;height:40px;opacity:.3;margin-bottom:10px}
+  .err{
+    margin:24px;padding:18px 20px;border-radius:var(--r);
+    background:#fef2f2;border:1px solid #fcd9d9;color:#991b1b;
+  }
+  .err b{display:block;margin-bottom:5px}
+  .gate{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  .gate-badge{
+    display:inline-flex;align-items:center;gap:8px;padding:9px 16px;
+    border-radius:9px;font-weight:680;font-size:14px;
+  }
+  .gate-badge.pass{background:#ecfdf3;color:#15803d;border:1px solid #c7f0d8}
+  .gate-badge.fail{background:#fef2f2;color:#b91c1c;border:1px solid #fcd9d9}
+  .dot{width:8px;height:8px;border-radius:50%;background:currentColor}
+  .req{display:grid;grid-template-columns:70px 1fr 90px 58px;gap:12px;
+       align-items:center;padding:10px 0;border-bottom:1px solid #eef2f7}
+  .req:last-child{border-bottom:0}
+  .req .id{font-weight:680;font-size:13px}
+  .req .nm{font-size:12.5px;color:var(--ink-2)}
+  .req.go{cursor:pointer;border-radius:7px;margin:0 -10px;padding:10px;
+          transition:background .12s}
+  .req.go:hover{background:#f1f5f9}
+  .req.go:hover .id{color:var(--accent)}
+  .kpi.go{cursor:pointer;transition:box-shadow .14s,transform .14s}
+  .kpi.go:hover{box-shadow:var(--shadow-lg);transform:translateY(-1px)}
+  .toast{
+    position:fixed;left:50%;bottom:26px;transform:translate(-50%,16px);
+    background:var(--ink);color:#fff;padding:11px 20px;border-radius:9px;
+    font-size:13px;font-weight:550;box-shadow:var(--shadow-lg);z-index:200;
+    opacity:0;pointer-events:none;transition:all .22s;
+  }
+  .toast.on{opacity:1;transform:translate(-50%,0)}
+  .skeleton{background:linear-gradient(90deg,#eef2f7,#f8fafc,#eef2f7);
+    background-size:200% 100%;animation:sh 1.3s infinite;border-radius:6px}
+  @keyframes sh{0%{background-position:200% 0}100%{background-position:-200% 0}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="bar">
+    <div class="brand">
+      <span class="mark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.3"
+             stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+        </svg>
+      </span>
+      <span>FinVault<small>Security Posture</small></span>
+    </div>
+    <nav id="nav">
+      <button data-p="overview" aria-selected="true">Overview</button>
+      <button data-p="findings" aria-selected="false">Findings</button>
+      <button data-p="compliance" aria-selected="false">Compliance</button>
+      <button data-p="history" aria-selected="false">Scan History</button>
+    </nav>
+    <div class="bar-right">
+      <div class="scan-meta">
+        <b id="repoName">&mdash;</b>
+        <span id="scanTime">loading&hellip;</span>
+      </div>
+      <button class="btn" id="refresh">Refresh</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div id="fatal"></div>
+
+  <!-- ============ OVERVIEW ============ -->
+  <section class="panel on" id="p-overview">
+    <div class="grid cards" id="kpis"></div>
+
+    <div class="grid two" style="margin-bottom:16px">
+      <div class="card">
+        <div class="card-h"><h3>Merge gate decision</h3>
+          <span class="sub">live evaluation</span></div>
+        <div class="card-b" id="gateBox"></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h3>Findings by severity</h3></div>
+        <div class="card-b"><div class="bars" id="sevBars"></div></div>
+      </div>
+    </div>
+
+    <div class="grid two">
+      <div class="card">
+        <div class="card-h"><h3>Cross-validated findings</h3>
+          <span class="sub">confirmed by two or more independent scanners</span></div>
+        <div class="card-b" id="xvalBox"></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h3>Contribution by scanner</h3></div>
+        <div class="card-b"><div class="bars" id="scannerBars"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ FINDINGS ============ -->
+  <section class="panel" id="p-findings">
+    <div class="card">
+      <div class="tools">
+        <select id="fSev"><option value="">All severities</option></select>
+        <select id="fType"><option value="">All types</option></select>
+        <select id="fXval">
+          <option value="">All findings</option>
+          <option value="true">Cross-validated only</option>
+          <option value="false">Single scanner only</option>
+        </select>
+        <select id="fTriage">
+          <option value="">Any triage state</option>
+          <option value="new">Untriaged</option>
+          <option value="confirmed">Confirmed</option>
+          <option value="false_positive">False positive</option>
+          <option value="accepted_risk">Accepted risk</option>
+          <option value="fixed">Fixed</option>
+        </select>
+        <select id="fScanner"><option value="">All scanners</option></select>
+        <input type="search" id="fSearch" placeholder="Search file, CVE or rule&hellip;">
+        <span class="spacer" id="fCount"></span>
+      </div>
+      <!-- Shown when a filter was applied by following a link rather than
+           by choosing it here, so the narrowed result is never mistaken
+           for the whole set. -->
+      <div id="fNote"></div>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr>
+            <th style="width:96px">Severity</th>
+            <th style="width:190px">Type</th>
+            <th>Location</th>
+            <th style="width:150px">Detected by</th>
+            <th style="width:120px">Triage</th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <div class="pager">
+        <button id="prev">&larr; Previous</button>
+        <span id="pageInfo" style="font-size:12.5px;color:var(--muted)"></span>
+        <button id="next">Next &rarr;</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ COMPLIANCE ============ -->
+  <section class="panel" id="p-compliance">
+    <div class="grid cards" id="compKpis"></div>
+    <div class="card">
+      <div class="card-h"><h3>PCI-DSS v4.0 requirements with violations</h3>
+        <span class="sub">derived from current findings and triage state</span></div>
+      <div class="card-b" id="compList"></div>
+    </div>
+    <p style="font-size:12px;color:var(--muted);margin:14px 2px;max-width:860px">
+      Indicative mapping for engineering triage. A formal PCI-DSS assessment
+      requires a Qualified Security Assessor and depends on cardholder-data
+      scope and compensating controls that a code scanner cannot observe.
+    </p>
+  </section>
+
+  <!-- ============ HISTORY ============ -->
+  <section class="panel" id="p-history">
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-h"><h3>Findings over time</h3></div>
+      <div class="card-b" id="trendChart"></div>
+    </div>
+    <div class="card">
+      <div class="card-h"><h3>Recorded scans</h3></div>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr>
+            <th>Scanned</th><th>Branch</th><th style="width:90px">Total</th>
+            <th style="width:90px">Critical</th><th style="width:90px">High</th>
+            <th style="width:110px">Risk</th><th style="width:100px">PCI</th>
+          </tr></thead>
+          <tbody id="scanRows"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <div class="drawer-h" style="position:relative">
+    <button class="x" id="closeDrawer" aria-label="Close">&times;</button>
+    <button class="back" id="drawerBack" hidden>&larr; Back</button>
+    <div id="dHead"></div>
+  </div>
+  <div class="drawer-b" id="dBody"></div>
+  <div class="drawer-f" id="drawerFoot">
+    <h4 style="margin:0 0 9px;font-size:11px;font-weight:700;letter-spacing:.07em;
+               text-transform:uppercase;color:var(--muted)">Record triage verdict</h4>
+    <div class="tri" id="triBtns"></div>
+  </div>
+</aside>
+
+<div class="toast" id="toast"></div>
+
+<script>
+'use strict';
+
+const SEV = ['CRITICAL','HIGH','MEDIUM','LOW','INFO'];
+const SEV_COLOUR = {CRITICAL:'#dc2626',HIGH:'#ea580c',MEDIUM:'#ca8a04',
+                    LOW:'#16a34a',INFO:'#64748b'};
+const TRIAGE_LABEL = {new:'Untriaged',confirmed:'Confirmed',
+  false_positive:'False positive',accepted_risk:'Accepted risk',fixed:'Fixed'};
+const TRIAGE_CHIP = {new:'gray',confirmed:'red',false_positive:'green',
+  accepted_risk:'amber',fixed:'green'};
+
+/* `pci` is held here rather than on a control because it is set by
+   following a requirement through from the compliance tab, not chosen
+   from a dropdown. `stack` is the drawer's history, so a reader who
+   drills from a requirement into one of its findings can get back. */
+const S = { scan:null, findings:[], total:0, offset:0, limit:25,
+            current:null, compliance:null, pci:'', stack:[] };
+
+const $  = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+const esc = s => String(s ?? '').replace(/[&<>"']/g,
+  c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+/* Title-case for identifiers, with the industry's own spellings restored.
+   Tool and standard names are proper nouns; "Owasp Dependency Check" or
+   "Ssrf" reads as though nobody checked. */
+const ACRONYMS = {
+  'Owasp': 'OWASP', 'Cve': 'CVE', 'Cwe': 'CWE', 'Pci': 'PCI',
+  'Dss': 'DSS', 'Iac': 'IaC', 'Ssrf': 'SSRF', 'Xss': 'XSS',
+  'Idor': 'IDOR', 'Sql': 'SQL', 'Api': 'API', 'Sast': 'SAST',
+  'Sca': 'SCA', 'Pan': 'PAN', 'Trufflehog': 'TruffleHog',
+};
+const pretty = s => String(s ?? '').replace(/_/g,' ')
+  .replace(/\b\w/g, c => c.toUpperCase())
+  .replace(/\b\w+\b/g, w => ACRONYMS[w] || w);
+
+async function api(path, opts){
+  const r = await fetch(path, opts);
+  if(!r.ok){
+    let detail = r.statusText;
+    try { detail = (await r.json()).detail || detail; } catch(e){}
+    throw new Error(detail);
+  }
+  return r.json();
+}
+
+function toast(msg){
+  const t = $('#toast'); t.textContent = msg; t.classList.add('on');
+  clearTimeout(t._t); t._t = setTimeout(()=>t.classList.remove('on'), 2600);
+}
+
+function fatal(msg){
+  $('#fatal').innerHTML =
+    `<div class="err"><b>Could not reach the FinVault API</b>${esc(msg)}
+     <div style="margin-top:9px;font-size:12.5px">
+     Start it with: <code class="mono">uvicorn pipeline.api:app --port 8000</code>
+     </div></div>`;
+}
+
+/* ---------------- KPI cards ---------------- */
+/* `go` makes the card a control: a figure the reader can open rather than
+   one they have to go and look up. */
+function kpi(label, value, fine, colour, go){
+  return `<div class="card kpi${go?' go':''}"${go?` data-go='${esc(JSON.stringify(go))}'
+    title="Show what this counts"`:''}>
+    <span class="rail" style="background:${colour||'var(--accent)'}"></span>
+    <div class="lab">${esc(label)}</div>
+    <div class="val">${esc(value)}</div>
+    <div class="fine">${fine||''}</div>
+  </div>`;
+}
+
+/* Wire every KPI card in a container that declared a destination. */
+function wireKpis(sel){
+  $$(sel+' .kpi.go').forEach(card=>{
+    let go;
+    try { go = JSON.parse(card.dataset.go); } catch(e){ return; }
+    card.onclick = ()=> go.tab ? showTab(go.tab) : goToFindings(go);
+  });
+}
+
+/* ---------------- bar list ---------------- */
+/* An item may carry `go`, a filter object. Where it does, the row becomes a
+   link into the findings table: a number on a chart that cannot be opened
+   leaves the reader to rebuild the query by hand. */
+function barList(el, items){
+  const max = Math.max(1, ...items.map(i=>i.value));
+  el.innerHTML = items.map((i,n)=>`
+    <div class="brow${i.go?' go':''}" data-n="${n}"
+         ${i.go?`title="Show these findings"`:''}>
+      <span class="nm" title="${esc(i.label)}">${esc(i.label)}</span>
+      <span class="track"><span class="fill" style="width:0;background:${i.colour}"></span></span>
+      <span class="ct">${i.value.toLocaleString()}</span>
+    </div>`).join('');
+  el.querySelectorAll('.brow.go').forEach(row=>{
+    row.onclick = ()=> goToFindings(items[+row.dataset.n].go);
+  });
+  requestAnimationFrame(()=>{
+    el.querySelectorAll('.fill').forEach((f,n)=>{
+      f.style.width = (items[n].value/max*100).toFixed(1)+'%';
+    });
+  });
+}
+
+/* ---------------- navigation ---------------- */
+function showTab(name){
+  $$('#nav button').forEach(b=>
+    b.setAttribute('aria-selected', b.dataset.p===name));
+  $$('.panel').forEach(p=>p.classList.toggle('on', p.id==='p-'+name));
+  window.scrollTo({top:0, behavior:'smooth'});
+}
+
+/* Open the findings table pre-filtered. Every figure elsewhere in the
+   dashboard is a count of findings, so every figure should be able to
+   show which ones. */
+function goToFindings(filters){
+  closeDrawer();
+  $('#fSev').value    = filters.severity    || '';
+  $('#fType').value   = filters.vuln_type   || '';
+  $('#fXval').value   = filters.cross_validated || '';
+  $('#fTriage').value = filters.triage_status || '';
+  $('#fScanner').value = filters.scanner    || '';
+  $('#fSearch').value = filters.search      || '';
+  S.pci = filters.pci_requirement || '';
+  S.offset = 0;
+  showTab('findings');
+  loadFindings().catch(e=>toast(e.message));
+}
+
+/* ---------------- overview ---------------- */
+async function loadOverview(){
+  const [scan, comp, gate] = await Promise.all([
+    api('/api/scans/latest'),
+    api('/api/compliance'),
+    api('/api/gate?policy=balanced'),
+  ]);
+  S.scan = scan; S.compliance = comp;
+
+  $('#repoName').textContent = scan.repository || 'local scan';
+  const when = scan.scanned_at ? new Date(scan.scanned_at) : null;
+  $('#scanTime').textContent = when && !isNaN(when)
+    ? when.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})
+    : (scan.scanned_at || '');
+
+  const sev = {CRITICAL:scan.severity_critical, HIGH:scan.severity_high,
+               MEDIUM:scan.severity_medium, LOW:scan.severity_low,
+               INFO:scan.severity_info};
+
+  $('#kpis').innerHTML =
+      kpi('Total findings', scan.total_findings.toLocaleString(),
+          `${scan.duplicates_removed} duplicates resolved`, 'var(--accent)',
+          {})
+    + kpi('Critical', sev.CRITICAL, 'require immediate action',
+          'var(--critical)', {severity:'CRITICAL'})
+    + kpi('High', sev.HIGH, 'scheduled remediation', 'var(--high)',
+          {severity:'HIGH'})
+    + kpi('Cross-validated', scan.cross_validated,
+          'confirmed by 2+ scanners', '#7c3aed', {cross_validated:'true'})
+    + kpi('PCI requirements failing', `${comp.requirements_failing} / 22`,
+          'in-scope controls', 'var(--medium)', {tab:'compliance'})
+    + kpi('Risk level', scan.risk_level || '—',
+          'aggregate posture',
+          SEV_COLOUR[scan.risk_level] || 'var(--muted)',
+          scan.risk_level ? {severity:scan.risk_level} : null);
+  wireKpis('#kpis');
+
+  barList($('#sevBars'), SEV.filter(k=>sev[k]>0)
+    .map(k=>({label:pretty(k), value:sev[k], colour:SEV_COLOUR[k],
+              go:{severity:k}})));
+
+  renderGate(gate);
+
+  const xv = await api('/api/findings?cross_validated=true&limit=10');
+  const box = $('#xvalBox');
+  if(!xv.findings.length){
+    box.innerHTML = `<div class="empty">No findings were confirmed by more
+      than one scanner in this run.</div>`;
+  } else {
+    box.innerHTML = xv.findings.map((f,i)=>`
+      <div class="xvrow" data-i="${i}" title="Open this finding"
+           style="display:flex;align-items:center;gap:11px;padding:9px 0;
+                  border-bottom:1px solid #eef2f7">
+        <span class="sev ${f.severity}">${f.severity}</span>
+        <div style="flex:1;min-width:0">
+          <div class="loc"><b>${esc(f.file_path)}</b>${f.line_number?':'+f.line_number:''}</div>
+          <div style="font-size:11.5px;color:var(--muted)">${esc(pretty(f.vuln_type))}</div>
+        </div>
+        <span class="chip">${f.detected_by.length} scanners</span>
+      </div>`).join('');
+    $$('#xvalBox .xvrow').forEach(row=>{
+      row.onclick = async ()=>{
+        const f = xv.findings[+row.dataset.i];
+        try{
+          openFinding(await api('/api/findings/'+encodeURIComponent(f.fingerprint)));
+        }catch(e){ toast('Could not open finding: '+e.message); }
+      };
+    });
+  }
+
+  // Counted over the whole scan by the store, not over a page of findings
+  // fetched here. Counting client-side would under-report every scanner
+  // the moment a scan exceeds the page size, and would do it silently.
+  const counts = (await api('/api/findings/facets')).scanner_counts || {};
+  barList($('#scannerBars'), Object.entries(counts)
+    .sort((a,b)=>b[1]-a[1])
+    .map(([k,v])=>({label:pretty(k), value:v, colour:'#2563eb',
+                    go:{scanner:k}})));
+}
+
+function renderGate(g){
+  const pass = g.passed;
+  const opts = Object.keys(g.policies||{}).map(p=>
+    `<option value="${p}"${p===g.policy?' selected':''}>${pretty(p)}</option>`).join('');
+  $('#gateBox').innerHTML = `
+    <div class="gate">
+      <span class="gate-badge ${pass?'pass':'fail'}">
+        <span class="dot"></span>${pass?'BUILD PASSES':'BUILD BLOCKED'}
+      </span>
+      <div style="flex:1;min-width:190px">
+        <div style="font-size:13px;color:var(--ink-2)">
+          ${pass ? 'No finding met the blocking criteria.'
+                 : `<b>${g.blocking_count}</b> of ${g.evaluated_count} findings
+                    would block a merge.`}
+        </div>
+        <div style="font-size:11.5px;color:var(--muted);margin-top:3px">
+          ${esc(g.policy_description||'')}
+        </div>
+      </div>
+      <select id="gatePolicy" title="Gate policy">${opts}</select>
+    </div>
+    ${g.blocking_findings && g.blocking_findings.length ? `
+      <div style="margin-top:14px">
+        ${g.blocking_findings.slice(0,4).map(f=>`
+          <div class="blocker" data-fp="${esc(f.fingerprint||'')}"
+               title="Open this finding"
+               style="display:flex;gap:10px;align-items:center;padding:7px 0;
+                      border-top:1px solid #eef2f7">
+            <span class="sev ${f.severity}">${f.severity}</span>
+            <span class="loc" style="flex:1;min-width:0;overflow:hidden;
+                  text-overflow:ellipsis;white-space:nowrap">
+              <b>${esc(f.file_path)}</b>${f.line_number?':'+f.line_number:''}</span>
+            ${f.cross_validated?'<span class="chip">corroborated</span>':''}
+          </div>`).join('')}
+        ${g.blocking_count>4?`<div style="font-size:12px;color:var(--muted);
+           padding-top:8px">and ${g.blocking_count-4} more</div>`:''}
+      </div>` : ''}`;
+  // A blocking finding should be reachable from the verdict that names it,
+  // so the panel reads as "here is why, and here is the thing itself".
+  $$('#gateBox .blocker').forEach(row=>{
+    const fp = row.dataset.fp;
+    if(!fp) return;
+    row.style.cursor = 'pointer';
+    row.onclick = async ()=>{
+      try { openFinding(await api('/api/findings/'+encodeURIComponent(fp))); }
+      catch(err){ toast('Could not open finding: '+err.message); }
+    };
+  });
+  $('#gatePolicy').onchange = async e => {
+    try { renderGate(await api('/api/gate?policy='+e.target.value)); }
+    catch(err){ toast('Gate error: '+err.message); }
+  };
+}
+
+/* ---------------- findings ---------------- */
+async function loadFacets(){
+  const f = await api('/api/findings/facets');
+  const keep = sel => { const v = $(sel).value; return () => $(sel).value = v; };
+  const restore = [keep('#fSev'), keep('#fType'), keep('#fScanner')];
+
+  $('#fSev').innerHTML = '<option value="">All severities</option>' +
+    f.severities.map(s=>`<option value="${s}">${pretty(s)}</option>`).join('');
+  $('#fType').innerHTML = '<option value="">All types</option>' +
+    f.vuln_types.map(t=>`<option value="${t}">${esc(pretty(t))}</option>`).join('');
+  $('#fScanner').innerHTML = '<option value="">All scanners</option>' +
+    Object.entries(f.scanner_counts||{}).map(([s,n])=>
+      `<option value="${esc(s)}">${esc(pretty(s))} (${n})</option>`).join('');
+
+  // Rebuilding the options clears any selection, which would silently widen
+  // a filter the reader had applied. Put it back.
+  restore.forEach(fn=>fn());
+}
+
+function query(){
+  const p = new URLSearchParams();
+  const sev = $('#fSev').value, ty = $('#fType').value,
+        xv = $('#fXval').value, tr = $('#fTriage').value,
+        sc = $('#fScanner').value, q  = $('#fSearch').value.trim();
+  if(sev) p.set('severity',sev);
+  if(ty)  p.set('vuln_type',ty);
+  if(xv)  p.set('cross_validated',xv);
+  if(tr)  p.set('triage_status',tr);
+  if(sc)  p.set('scanner',sc);
+  if(S.pci) p.set('pci_requirement',S.pci);
+  if(q)   p.set('search',q);
+  p.set('limit',S.limit); p.set('offset',S.offset);
+  return p.toString();
+}
+
+/* The PCI filter has no control of its own, so it needs to announce
+   itself. A table silently showing 44 of 586 rows is how a reader draws
+   the wrong conclusion. */
+function renderFilterNote(){
+  const note = $('#fNote');
+  if(!S.pci){ note.innerHTML = ''; return; }
+  note.innerHTML = `
+    <div class="fnote">
+      <span>Showing only findings mapped to
+        <b>PCI-DSS ${esc(S.pci)}</b>.</span>
+      <button id="clearPci">Clear</button>
+    </div>`;
+  $('#clearPci').onclick = ()=>{
+    S.pci=''; S.offset=0; loadFindings().catch(e=>toast(e.message));
+  };
+}
+
+async function loadFindings(){
+  renderFilterNote();
+  const tb = $('#rows');
+  tb.innerHTML = `<tr><td colspan="5" style="padding:18px">
+    <div class="skeleton" style="height:15px;width:60%"></div></td></tr>`;
+  const d = await api('/api/findings?'+query());
+  S.findings = d.findings; S.total = d.total;
+
+  $('#fCount').textContent = d.total.toLocaleString() + ' findings';
+  if(!d.findings.length){
+    tb.innerHTML = `<tr><td colspan="5"><div class="empty">
+      No findings match these filters.</div></td></tr>`;
+  } else {
+    tb.innerHTML = d.findings.map((f,i)=>`
+      <tr data-i="${i}">
+        <td><span class="sev ${f.severity}">${f.severity}</span></td>
+        <td style="font-size:12.5px">${esc(pretty(f.vuln_type))}</td>
+        <td>
+          <div class="loc"><b>${esc(f.file_path)}</b>${f.line_number?':'+f.line_number:''}</div>
+          <div class="ttl">${esc(f.title||'')}</div>
+        </td>
+        <td>${f.cross_validated
+              ? `<span class="chip">${f.detected_by.length} scanners</span>`
+              : `<span class="chip gray">${esc(pretty((f.detected_by||[])[0]||'—'))}</span>`}</td>
+        <td><span class="chip ${TRIAGE_CHIP[f.triage_status]||'gray'}">
+            ${TRIAGE_LABEL[f.triage_status]||f.triage_status}</span></td>
+      </tr>`).join('');
+    tb.querySelectorAll('tr').forEach(tr=>{
+      tr.onclick = ()=>openFinding(S.findings[+tr.dataset.i], tr);
+    });
+  }
+
+  const from = d.total ? S.offset+1 : 0;
+  const to   = Math.min(S.offset+S.limit, d.total);
+  $('#pageInfo').textContent = `${from}–${to} of ${d.total.toLocaleString()}`;
+  $('#prev').disabled = S.offset <= 0;
+  $('#next').disabled = S.offset + S.limit >= d.total;
+}
+
+/* ---------------- drawer ---------------- */
+/* Three kinds of thing can be opened: a finding, a PCI requirement and a
+   scan. Each can link to the others — a requirement lists its findings, a
+   scan lists its worst ones — so the drawer keeps a history and offers a
+   way back rather than dumping the reader out to the page behind. */
+
+function drawerOpen(showTriage){
+  $('#drawerFoot').hidden = !showTriage;
+  $('#drawerBack').hidden = S.stack.length === 0;
+  $('#scrim').classList.add('on');
+  $('#drawer').classList.add('on');
+  $('#drawer').setAttribute('aria-hidden','false');
+  $('#dBody').scrollTop = 0;
+}
+
+/* Record where we are before going somewhere else, so Back has a target.
+   Arriving via Back replaces the current view instead of stacking it,
+   which is what stops Back from cycling between two views forever. */
+function setView(view, fromBack){
+  if(!fromBack && S.view) S.stack.push(S.view);
+  S.view = view;
+}
+
+async function goBack(){
+  const prev = S.stack.pop();
+  if(!prev){ closeDrawer(); return; }
+  S.view = null;
+  try{
+    if(prev.kind === 'finding')     openFinding(prev.data, null, true);
+    else if(prev.kind === 'requirement') await openRequirement(prev.id, true);
+    else if(prev.kind === 'scan')        await openScan(prev.id, true);
+  }catch(e){ toast(e.message); }
+}
+
+/* A compact list of findings, used inside the requirement and scan views.
+   Clicking one opens it, with the current view pushed onto the history. */
+function findingList(findings, emptyText){
+  if(!findings || !findings.length)
+    return `<div class="empty">${esc(emptyText)}</div>`;
+  return `<div class="flist">` + findings.map((f,i)=>`
+    <div class="fitem" data-i="${i}" title="Open this finding">
+      <span class="sev ${f.severity}">${f.severity}</span>
+      <div style="flex:1;min-width:0">
+        <div class="loc"><b>${esc(f.file_path)}</b>${f.line_number?':'+f.line_number:''}</div>
+        <div style="font-size:11.5px;color:var(--muted);overflow:hidden;
+             text-overflow:ellipsis;white-space:nowrap">${esc(f.title||pretty(f.vuln_type))}</div>
+      </div>
+      ${f.cross_validated?`<span class="chip">${f.detected_by.length}&times;</span>`:''}
+    </div>`).join('') + `</div>`;
+}
+
+function wireFindingList(findings){
+  $$('#dBody .fitem').forEach(el=>{
+    el.onclick = async ()=>{
+      const f = findings[+el.dataset.i];
+      try{
+        // Refetch so the drawer shows full detail, not the list projection.
+        openFinding(await api('/api/findings/'+encodeURIComponent(f.fingerprint)));
+      }catch(e){ toast('Could not open finding: '+e.message); }
+    };
+  });
+}
+
+/* ---------------- drawer: finding ---------------- */
+function openFinding(f, tr, fromBack){
+  setView({kind:'finding', data:f}, fromBack);
+  S.current = f;
+  $$('#rows tr').forEach(r=>r.classList.remove('sel'));
+  if(tr) tr.classList.add('sel');
+
+  $('#dHead').innerHTML = `
+    <div style="display:flex;gap:9px;align-items:center;margin-bottom:9px;
+                flex-wrap:wrap">
+      <span class="sev ${f.severity}">${f.severity}</span>
+      ${f.cross_validated?`<span class="chip">confirmed by
+        ${f.detected_by.length} scanners</span>`:''}
+      <span class="chip ${TRIAGE_CHIP[f.triage_status]||'gray'}">
+        ${TRIAGE_LABEL[f.triage_status]||f.triage_status}</span>
+    </div>
+    <h2 style="margin:0;font-size:16px;font-weight:660;letter-spacing:-.01em">
+      ${esc(pretty(f.vuln_type))}</h2>
+    <div class="mono" style="font-size:12.5px;color:var(--muted);margin-top:5px">
+      ${esc(f.file_path)}${f.line_number?':'+f.line_number:''}</div>`;
+
+  const rows = [];
+  const add = (k,v) => { if(v!==null && v!==undefined && v!=='')
+    rows.push(`<dt>${k}</dt><dd>${v}</dd>`); };
+  add('Weakness', f.cwe_id ? esc(f.cwe_id) : null);
+  add('CVE', f.cve_id ? `<span class="mono">${esc(f.cve_id)}</span>` : null);
+  add('Rule', f.rule_id ? `<span class="mono">${esc(f.rule_id)}</span>` : null);
+  add('Component', f.affected_component ? esc(f.affected_component) : null);
+  add('Installed', f.installed_version ? esc(f.installed_version) : null);
+  add('Fixed in', f.fixed_version
+      ? `<b style="color:var(--ok)">${esc(f.fixed_version)}</b>` : null);
+  add('Detected by', (f.detected_by||[]).map(s=>
+      `<span class="chip gray" style="margin-right:4px">${esc(pretty(s))}</span>`).join(''));
+  // Each requirement chip opens the control it names, so a developer can
+  // see what the number means without leaving the finding.
+  add('PCI-DSS', (f.pci_dss||[]).length
+      ? f.pci_dss.map(r=>`<button class="chip reqchip" data-req="${esc(r)}"
+          title="What this requirement asks for">${esc(r)}</button>`).join('')
+      : null);
+  add('Confidence', f.confidence ? pretty(f.confidence) : null);
+
+  $('#dBody').innerHTML = `
+    <dl class="kv">${rows.join('')}</dl>
+    ${f.description?`<div class="sec"><h4>Description</h4>
+      <div style="font-size:13px;color:var(--ink-2)">${esc(f.description)}</div></div>`:''}
+    ${f.code_snippet?`<div class="sec"><h4>Code</h4>
+      <pre class="snippet mono">${esc(f.code_snippet)}</pre>
+      <div style="font-size:11.5px;color:var(--muted);margin-top:7px">
+        Credential values are masked; a four-character prefix is retained so the
+        secret remains identifiable.</div></div>`:''}
+    <div class="sec"><h4>Identity</h4>
+      <div class="mono" style="font-size:11px;color:var(--faint);
+           word-break:break-all">${esc(f.fingerprint)}</div>
+      <div style="font-size:11.5px;color:var(--muted);margin-top:6px">
+        Triage is keyed by this fingerprint, so a verdict carries forward to
+        later scans.</div></div>`;
+
+  $$('#dBody .reqchip').forEach(b=>
+    b.onclick = ()=> openRequirement(b.dataset.req).catch(e=>toast(e.message)));
+
+  $('#triBtns').innerHTML = ['confirmed','false_positive','accepted_risk','fixed','new']
+    .map(s=>`<button data-s="${s}" class="${f.triage_status===s?'act':''}">
+      ${TRIAGE_LABEL[s]}</button>`).join('');
+  $$('#triBtns button').forEach(b=> b.onclick = ()=>setTriage(b.dataset.s));
+
+  drawerOpen(true);
+}
+
+/* ---------------- drawer: PCI requirement ---------------- */
+async function openRequirement(reqId, fromBack){
+  const d = await api('/api/compliance/'+encodeURIComponent(reqId));
+  setView({kind:'requirement', id:reqId}, fromBack);
+  S.current = null;
+
+  const sev = d.severity_counts || {};
+  const worst = SEV.find(s=>sev[s]) || 'INFO';
+
+  $('#dHead').innerHTML = `
+    <div style="display:flex;gap:9px;align-items:center;margin-bottom:9px;
+                flex-wrap:wrap">
+      <span class="chip ${d.status==='failing'?'red':'green'}">
+        ${d.status==='failing'?'Failing':'No open findings'}</span>
+      ${d.finding_count?`<span class="sev ${worst}">${worst}</span>`:''}
+      <span class="chip gray">PCI-DSS v4.0</span>
+    </div>
+    <h2 style="margin:0;font-size:16px;font-weight:660;letter-spacing:-.01em">
+      <span class="mono" style="color:var(--accent)">${esc(d.requirement)}</span>
+      &nbsp;${esc(d.title)}</h2>
+    <div style="font-size:12px;color:var(--muted);margin-top:5px">
+      ${esc(d.goal)}</div>`;
+
+  const sevChips = SEV.filter(s=>sev[s]).map(s=>
+    `<button class="sevcount" data-sev="${s}" title="Show these findings">
+       <span class="sev ${s}">${s}</span><b>${sev[s]}</b></button>`).join('');
+
+  $('#dBody').innerHTML = `
+    <div class="sec"><h4>What the requirement asks for</h4>
+      <div style="font-size:13px;color:var(--ink-2);line-height:1.62">
+        ${esc(d.requires||'')}</div></div>
+
+    <div class="sec"><h4>What this pipeline can see</h4>
+      <div style="font-size:13px;color:var(--ink-2);line-height:1.62">
+        ${esc(d.scanner_view||'')}</div></div>
+
+    <div class="sec"><h4>Evidence in this scan</h4>
+      <dl class="kv">
+        <dt>Open findings</dt><dd><b>${d.open_count}</b></dd>
+        ${d.dismissed_count?`<dt>Dismissed by triage</dt>
+          <dd>${d.dismissed_count}</dd>`:''}
+      </dl>
+      ${sevChips?`<div class="sevrow">${sevChips}</div>`:''}
+    </div>
+
+    <div class="sec"><h4>Findings behind this verdict</h4>
+      ${findingList(d.findings,
+        'No finding in this scan maps to this requirement.')}
+      ${d.finding_count > d.findings.length
+        ? `<div style="font-size:11.5px;color:var(--muted);margin-top:8px">
+             Showing ${d.findings.length} of ${d.finding_count}.</div>` : ''}
+      ${d.finding_count?`<button class="linkbtn" id="allForReq">
+         Open all ${d.finding_count} in the findings table &rarr;</button>`:''}
+    </div>
+
+    <div class="sec"><h4>Scope of this mapping</h4>
+      <div style="font-size:11.5px;color:var(--muted);line-height:1.6">
+        ${esc(d.disclaimer||'')}</div></div>`;
+
+  wireFindingList(d.findings);
+  $$('#dBody .sevcount').forEach(b=> b.onclick = ()=>
+    goToFindings({pci_requirement:d.requirement, severity:b.dataset.sev}));
+  const all = $('#allForReq');
+  if(all) all.onclick = ()=> goToFindings({pci_requirement:d.requirement});
+
+  drawerOpen(false);
+}
+
+/* ---------------- drawer: scan ---------------- */
+async function openScan(scanId, fromBack){
+  const d = await api('/api/scans/'+encodeURIComponent(scanId));
+  setView({kind:'scan', id:scanId}, fromBack);
+  S.current = null;
+
+  const when = new Date(d.scanned_at);
+  const b = d.breakdown || {};
+  const m = d.movement;
+
+  // A signed figure, coloured by whether it is good news. For findings,
+  // down is good; the arrow is there so the sign is readable at a glance.
+  const move = n => n === 0
+    ? `<span style="color:var(--muted)">no change</span>`
+    : `<span style="color:${n<0?'var(--ok)':'var(--critical)'};font-weight:620">
+         ${n<0?'↓':'↑'} ${Math.abs(n)}</span>`;
+
+  $('#dHead').innerHTML = `
+    <div style="display:flex;gap:9px;align-items:center;margin-bottom:9px;
+                flex-wrap:wrap">
+      <span class="sev ${d.risk_level||'INFO'}">${esc(d.risk_level||'—')}</span>
+      <span class="chip gray">${d.total_findings} findings</span>
+      ${d.cross_validated?`<span class="chip">${d.cross_validated}
+        cross-validated</span>`:''}
+    </div>
+    <h2 style="margin:0;font-size:16px;font-weight:660;letter-spacing:-.01em">
+      Scan of ${esc(d.repository || 'this repository')}</h2>
+    <div style="font-size:12.5px;color:var(--muted);margin-top:5px">
+      ${isNaN(when)?esc(d.scanned_at)
+        :when.toLocaleString(undefined,{dateStyle:'full',timeStyle:'short'})}</div>`;
+
+  const rows = [];
+  const add = (k,v)=>{ if(v!==null && v!==undefined && v!=='')
+    rows.push(`<dt>${k}</dt><dd>${v}</dd>`); };
+  add('Branch', d.branch ? esc(d.branch) : '<span style="color:var(--faint)">not recorded</span>');
+  add('Commit', d.commit_sha ? `<span class="mono">${esc(String(d.commit_sha).slice(0,12))}</span>` : null);
+  add('Duplicates resolved', d.duplicates_removed);
+  add('Cross-validated', d.cross_validated);
+  add('Dismissed by triage', b.dismissed || 0);
+  add('Compliance score', d.compliance_score != null ? d.compliance_score+'%' : null);
+  add('Scan id', `<span class="mono" style="font-size:11px">${esc(d.scan_id)}</span>`);
+
+  $('#dBody').innerHTML = `
+    <dl class="kv">${rows.join('')}</dl>
+
+    ${m ? `<div class="sec"><h4>Movement since the previous scan</h4>
+      <dl class="kv">
+        <dt>Total</dt><dd>${move(m.total_findings)}</dd>
+        <dt>Critical</dt><dd>${move(m.severity_critical)}</dd>
+        <dt>High</dt><dd>${move(m.severity_high)}</dd>
+        <dt>Cross-validated</dt><dd>${move(m.cross_validated)}</dd>
+      </dl>
+      <div style="font-size:11.5px;color:var(--muted);margin-top:8px;line-height:1.6">
+        Read the severity rows before the total. A smaller total with more
+        CRITICAL findings is a worse result than the headline suggests.
+      </div></div>`
+      : `<div class="sec"><h4>Movement</h4>
+           <div class="empty">This is the earliest recorded scan, so there is
+           nothing to compare it against.</div></div>`}
+
+    <div class="sec"><h4>By severity</h4>
+      <div class="bars" id="dSev"></div></div>
+
+    <div class="sec"><h4>By vulnerability type</h4>
+      <div class="bars" id="dType"></div></div>
+
+    <div class="sec"><h4>Contribution by scanner</h4>
+      <div class="bars" id="dScanner"></div>
+      <div style="font-size:11.5px;color:var(--muted);margin-top:8px;line-height:1.6">
+        A finding confirmed by several scanners counts once for each, so
+        these total more than the finding count.
+      </div></div>
+
+    <div class="sec"><h4>Most severe findings</h4>
+      ${findingList(d.top_findings, 'This scan recorded no findings.')}
+    </div>`;
+
+  barList($('#dSev'), Object.entries(b.severity||{}).map(([k,v])=>
+    ({label:pretty(k), value:v, colour:SEV_COLOUR[k]})));
+  barList($('#dType'), Object.entries(b.vuln_types||{}).slice(0,8).map(([k,v])=>
+    ({label:pretty(k), value:v, colour:'#7c3aed'})));
+  barList($('#dScanner'), Object.entries(b.scanners||{}).map(([k,v])=>
+    ({label:pretty(k), value:v, colour:'#2563eb'})));
+  wireFindingList(d.top_findings);
+
+  drawerOpen(false);
+}
+
+function closeDrawer(){
+  $('#scrim').classList.remove('on');
+  $('#drawer').classList.remove('on');
+  $('#drawer').setAttribute('aria-hidden','true');
+  $$('#rows tr').forEach(r=>r.classList.remove('sel'));
+  S.stack = []; S.view = null;
+}
+
+async function setTriage(status){
+  if(!S.current) return;
+  try{
+    await api(`/api/findings/${encodeURIComponent(S.current.fingerprint)}/triage`,{
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({status, triaged_by:'dashboard'})
+    });
+    toast(`Marked ${TRIAGE_LABEL[status].toLowerCase()} — carried forward to future scans`);
+    S.current.triage_status = status;
+    await Promise.all([loadFindings(), loadOverview(), loadCompliance()]);
+    const again = S.findings.find(x=>x.fingerprint===S.current.fingerprint);
+    if(again) openFinding(again, null, true);
+    else closeDrawer();
+  }catch(e){ toast('Could not record verdict: '+e.message); }
+}
+
+/* ---------------- compliance ---------------- */
+async function loadCompliance(){
+  const c = await api('/api/compliance');
+  S.compliance = c;
+  const failing = c.requirements_failing;
+  const dismissed = c.requirements.reduce((n,r)=>n+r.dismissed_count,0);
+  const score = (((22-failing)/22)*100).toFixed(1);
+
+  $('#compKpis').innerHTML =
+      kpi('Requirements failing', `${failing} / 22`, 'with at least one finding',
+          'var(--critical)')
+    + kpi('Requirements clean', 22-failing, 'no violating finding', 'var(--ok)')
+    + kpi('Coverage score', score+'%', 'engineering indicator only', 'var(--accent)')
+    + kpi('Dismissed by triage', dismissed, 'excluded from failing count',
+          'var(--muted)',
+          dismissed ? {triage_status:'false_positive'} : null);
+  wireKpis('#compKpis');
+
+  const list = $('#compList');
+  if(!c.requirements.length){
+    list.innerHTML = `<div class="empty">No requirement violations recorded.</div>`;
+    return;
+  }
+  // Titles come from the API, which reads the same catalogue the mapping
+  // itself uses. Keeping a copy here would be a second source of truth.
+  list.innerHTML = c.requirements.map(r=>`
+    <div class="req go" data-req="${esc(r.requirement)}"
+         title="What this requirement asks for, and the findings behind it">
+      <span class="id mono">${esc(r.requirement)}</span>
+      <span class="nm">${esc(r.title||'')}</span>
+      <span><span class="sev ${r.highest_severity}">${r.highest_severity}</span></span>
+      <span style="text-align:right;font-weight:650;font-variant-numeric:tabular-nums">
+        ${r.finding_count}${r.dismissed_count?`<span style="color:var(--faint);
+          font-weight:400"> (+${r.dismissed_count})</span>`:''}</span>
+    </div>`).join('');
+
+  $$('#compList .req.go').forEach(row=>{
+    row.onclick = ()=> openRequirement(row.dataset.req)
+      .catch(e=>toast('Could not open requirement: '+e.message));
+  });
+}
+
+/* ---------------- history ---------------- */
+async function loadHistory(){
+  const d = await api('/api/scans?limit=20');
+  const scans = d.scans.slice().reverse();
+
+  const W=860, H=210, P={t:18,r:18,b:30,l:46};
+  if(scans.length < 2){
+    $('#trendChart').innerHTML = `<div class="empty">
+      At least two recorded scans are needed to plot a trend.
+      <div style="font-size:12.5px;margin-top:6px">
+      ${scans.length} scan recorded so far.</div></div>`;
+  } else {
+    const max = Math.max(...scans.map(s=>s.total_findings))*1.15 || 1;
+    const x = i => P.l + i*((W-P.l-P.r)/Math.max(1,scans.length-1));
+    const y = v => H-P.b - (v/max)*(H-P.t-P.b);
+    const pts = scans.map((s,i)=>[x(i), y(s.total_findings)]);
+    const path = pts.map((p,i)=>(i?'L':'M')+p[0].toFixed(1)+' '+p[1].toFixed(1)).join(' ');
+    const area = path+` L${pts[pts.length-1][0].toFixed(1)} ${H-P.b} L${pts[0][0].toFixed(1)} ${H-P.b} Z`;
+    const ticks = [0,.25,.5,.75,1].map(f=>Math.round(max*f));
+    $('#trendChart').innerHTML = `
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;max-height:230px">
+        <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#2563eb" stop-opacity=".22"/>
+          <stop offset="100%" stop-color="#2563eb" stop-opacity="0"/>
+        </linearGradient></defs>
+        ${ticks.map(t=>`<g>
+          <line x1="${P.l}" x2="${W-P.r}" y1="${y(t)}" y2="${y(t)}"
+                stroke="#eef2f7"/>
+          <text x="${P.l-9}" y="${y(t)+4}" text-anchor="end" font-size="10.5"
+                fill="#94a3b8">${t}</text></g>`).join('')}
+        <path d="${area}" fill="url(#g)"/>
+        <path d="${path}" fill="none" stroke="#2563eb" stroke-width="2.4"
+              stroke-linejoin="round" stroke-linecap="round"/>
+        ${pts.map((p,i)=>`<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}"
+            r="6" fill="#fff" stroke="#2563eb" stroke-width="2.4"
+            data-scan="${esc(scans[i].scan_id)}"><title>${
+              scans[i].total_findings} findings &mdash; click to open</title></circle>
+          <text x="${p[0].toFixed(1)}" y="${H-P.b+18}" text-anchor="middle"
+            font-size="10.5" fill="#94a3b8">${
+              new Date(scans[i].scanned_at).toLocaleDateString(undefined,
+                {month:'short',day:'numeric'})}</text>`).join('')}
+      </svg>`;
+  }
+
+  $('#scanRows').innerHTML = d.scans.map(s=>{
+    const dt = new Date(s.scanned_at);
+    return `<tr data-scan="${esc(s.scan_id)}" title="Open this scan">
+      <td style="font-size:12.5px">${isNaN(dt)?esc(s.scanned_at)
+        :dt.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})}</td>
+      <td style="font-size:12.5px;color:var(--muted)">${esc(s.branch||'—')}</td>
+      <td style="font-weight:620">${s.total_findings}</td>
+      <td style="color:var(--critical);font-weight:620">${s.severity_critical}</td>
+      <td style="color:var(--high);font-weight:620">${s.severity_high}</td>
+      <td><span class="sev ${s.risk_level||'INFO'}">${esc(s.risk_level||'—')}</span></td>
+      <td style="font-size:12.5px">${s.compliance_score!=null
+        ? s.compliance_score+'%' : '—'}</td>
+    </tr>`;}).join('');
+
+  $$('#scanRows tr').forEach(tr=>{
+    tr.onclick = ()=> openScan(tr.dataset.scan)
+      .catch(e=>toast('Could not open scan: '+e.message));
+  });
+
+  // The points on the trend line are scans too, so they open the same view.
+  $$('#trendChart circle').forEach(c=>{
+    const id = c.dataset.scan;
+    if(!id) return;
+    c.style.cursor = 'pointer';
+    c.onclick = ()=> openScan(id).catch(e=>toast(e.message));
+  });
+}
+
+/* ---------------- wiring ---------------- */
+$('#nav').onclick = e => {
+  const b = e.target.closest('button'); if(!b) return;
+  showTab(b.dataset.p);
+  if(b.dataset.p==='history') loadHistory().catch(e=>toast(e.message));
+  if(b.dataset.p==='compliance') loadCompliance().catch(e=>toast(e.message));
+};
+
+let deb;
+['#fSev','#fType','#fXval','#fTriage','#fScanner'].forEach(s=>
+  $(s).onchange = ()=>{ S.offset=0; loadFindings().catch(e=>toast(e.message)); });
+$('#fSearch').oninput = ()=>{ clearTimeout(deb);
+  deb = setTimeout(()=>{ S.offset=0; loadFindings().catch(e=>toast(e.message)); }, 280); };
+$('#prev').onclick = ()=>{ S.offset=Math.max(0,S.offset-S.limit); loadFindings(); };
+$('#next').onclick = ()=>{ S.offset+=S.limit; loadFindings(); };
+$('#closeDrawer').onclick = closeDrawer;
+$('#drawerBack').onclick = ()=> goBack();
+$('#scrim').onclick = closeDrawer;
+document.addEventListener('keydown', e=>{
+  if(e.key !== 'Escape') return;
+  // Escape steps back through the trail before closing, so a reader three
+  // levels deep is not thrown all the way out by one keypress.
+  if(S.stack.length) goBack(); else closeDrawer();
+});
+$('#refresh').onclick = ()=>boot(true);
+
+async function boot(isRefresh){
+  try{
+    $('#fatal').innerHTML='';
+    await api('/api/health');
+    await Promise.all([loadOverview(), loadFacets(), loadFindings()]);
+    if(isRefresh) toast('Refreshed');
+  }catch(e){ fatal(e.message); }
+}
+boot();
+</script>
+</body>
+</html>

@@ -1,0 +1,47 @@
+# =============================================================================
+# FinVault — Trivy Scanner Configuration
+# =============================================================================
+# Reference: https://aquasecurity.github.io/trivy/latest/docs/references/configuration/config-file/
+# =============================================================================
+
+# Scan severity thresholds
+severity:
+  - CRITICAL
+  - HIGH
+  - MEDIUM
+  - LOW
+
+# Vulnerability scanning settings
+vulnerability:
+  type:
+    - os        # Operating system package vulnerabilities
+    - library   # Application library vulnerabilities
+
+# Ignore unfixed vulnerabilities (configurable)
+ignore-unfixed: false
+
+# Database update settings
+db:
+  skip-update: false
+  light: false
+
+# Exit code configuration (0 = don't fail pipeline on findings)
+exit-code: 0
+
+# Timeout for the entire scan
+timeout: 10m0s
+
+# Cache directory
+#
+# This must match where docker-compose mounts the finvault-trivy-cache
+# volume, which is Trivy's own default location. It previously pointed at
+# /tmp/trivy-cache — inside the container and outside the volume — so the
+# ~120 MB vulnerability database was re-downloaded on every single run
+# while the cache volume sat unused.
+cache-dir: /root/.cache/trivy
+
+# Security checks to perform
+security-checks:
+  - vuln       # Known CVE vulnerabilities
+  - secret     # Hardcoded secrets
+  - config     # Misconfigurations

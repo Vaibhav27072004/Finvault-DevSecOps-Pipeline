@@ -1,0 +1,366 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "FinVault Normalised Finding",
+  "description": "Unified JSON schema for normalised security scanner output. All scanner results are transformed to this format before aggregation and AI processing.",
+  "type": "object",
+  "properties": {
+    "finding_id": {
+      "type": "string",
+      "description": "Unique identifier for this finding (UUID v4)",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "scanner_source": {
+      "type": "string",
+      "enum": [
+        "semgrep",
+        "trivy",
+        "checkov",
+        "trufflehog",
+        "owasp_dependency_check"
+      ],
+      "description": "The originating security scanner that produced this finding"
+    },
+    "scan_timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO 8601 timestamp of when the scan was executed"
+    },
+    "vuln_type": {
+      "type": "string",
+      "description": "Normalised vulnerability classification",
+      "enum": [
+        "SQL_INJECTION",
+        "XSS",
+        "IDOR",
+        "HARDCODED_SECRET",
+        "PATH_TRAVERSAL",
+        "CRYPTO_WEAKNESS",
+        "DEPENDENCY_CVE",
+        "CONTAINER_CVE",
+        "IAC_MISCONFIGURATION",
+        "INSECURE_DESERIALIZATION",
+        "COMMAND_INJECTION",
+        "SSRF",
+        "OPEN_REDIRECT",
+        "WEAK_AUTHENTICATION",
+        "SENSITIVE_DATA_EXPOSURE",
+        "MISSING_ENCRYPTION",
+        "EXCESSIVE_PERMISSIONS",
+        "LOGGING_FAILURE",
+        "OTHER"
+      ]
+    },
+    "severity": {
+      "type": "string",
+      "enum": [
+        "CRITICAL",
+        "HIGH",
+        "MEDIUM",
+        "LOW",
+        "INFO"
+      ],
+      "description": "Normalised severity level mapped from scanner-specific severity scales"
+    },
+    "confidence": {
+      "type": "string",
+      "enum": [
+        "HIGH",
+        "MEDIUM",
+        "LOW"
+      ],
+      "description": "Scanner's confidence in the finding accuracy"
+    },
+    "file_path": {
+      "type": "string",
+      "description": "Relative path to the affected file from repository root"
+    },
+    "line_number": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "description": "Line number where the vulnerability was detected (null if not applicable)"
+    },
+    "line_end": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "description": "End line number for multi-line findings (null if single-line or not applicable)"
+    },
+    "code_snippet": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The vulnerable code excerpt (max 500 chars, null if not available)"
+    },
+    "title": {
+      "type": "string",
+      "description": "Short human-readable title for the finding"
+    },
+    "description": {
+      "type": "string",
+      "description": "Detailed description of the vulnerability"
+    },
+    "cve_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^CVE-[0-9]{4}-[0-9]{4,}$",
+      "description": "Associated CVE identifier (null if no CVE assigned)"
+    },
+    "cwe_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^CWE-[0-9]+$",
+      "description": "Associated CWE identifier (null if not available)"
+    },
+    "cvss_score": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0.0,
+      "maximum": 10.0,
+      "description": "CVSS v3.1 base score (null if not available)"
+    },
+    "affected_component": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The affected library, package, Docker image, or IaC resource (null if source code finding)"
+    },
+    "installed_version": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Currently installed version of the affected component (null if not a dependency finding)"
+    },
+    "fixed_version": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Version that fixes the vulnerability (null if no fix available or not applicable)"
+    },
+    "rule_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Scanner-specific rule/check ID that triggered this finding"
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "format": "uri"
+      },
+      "description": "List of reference URLs (NVD, CWE, scanner documentation)"
+    },
+    "raw_scanner_output": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Original scanner output preserved for audit trail (optional, can be null to save space)"
+    },
+    "fingerprint": {
+      "type": "string",
+      "description": "SHA-256 hash of (file_path + vuln_type + line_number + scanner_source) for de-duplication"
+    },
+    "detected_by": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Every scanner that independently reported this finding. Length > 1 means cross-validated."
+    },
+    "cross_validated": {
+      "type": "boolean",
+      "description": "True when two or more independent scanners reported the same finding, which sharply reduces false-positive likelihood"
+    },
+    "duplicate_count": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Number of raw findings merged into this canonical finding"
+    },
+    "service_name": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Logical service the affected file belongs to, e.g. payment-api"
+    },
+    "service_type": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "payment",
+        "auth",
+        "data",
+        "api",
+        "frontend",
+        "logging",
+        "infrastructure",
+        "test",
+        "unknown",
+        null
+      ],
+      "description": "Service classification. Drives business-impact weighting: a flaw in payment or auth outranks the same flaw in logging or test code."
+    },
+    "environment": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "production",
+        "staging",
+        "development",
+        "test",
+        "unknown",
+        null
+      ],
+      "description": "Deployment environment the affected code targets"
+    },
+    "is_reachable": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Whether the vulnerable code is reachable from an entry point. Unreachable code carries materially lower risk."
+    },
+    "dependency_depth": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "1 for a direct dependency, higher for transitive. Direct dependencies are easier to exploit and easier to fix."
+    },
+    "risk_score": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 100,
+      "description": "Business-impact risk score produced by the RiskScore model, distinct from CVSS"
+    },
+    "business_impact": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "CRITICAL",
+        "HIGH",
+        "MEDIUM",
+        "LOW",
+        null
+      ],
+      "description": "Business-impact band derived from risk_score"
+    },
+    "priority": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "description": "Rank within this scan, 1 being the finding to fix first"
+    },
+    "false_positive_probability": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Probability this finding is a false positive, from the triage classifier"
+    },
+    "explanation": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Plain-language explanation of the finding and its exploitability"
+    },
+    "remediation": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Concrete fix guidance, ideally including the corrected code"
+    },
+    "pci_dss_requirements": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "PCI-DSS requirement identifiers this finding violates, e.g. 6.2.4"
+    },
+    "compliance_frameworks": {
+      "type": "object",
+      "description": "Mapping of framework name to the list of controls this finding violates",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "triage_status": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "new",
+        "confirmed",
+        "false_positive",
+        "accepted_risk",
+        "fixed",
+        null
+      ],
+      "description": "Human triage verdict. This is the label the triage classifier trains on."
+    },
+    "triage_notes": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Free-text reviewer note explaining the triage verdict"
+    },
+    "first_seen_scan_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Identifier of the earliest scan in which this fingerprint appeared, for age and trend analysis"
+    }
+  },
+  "required": [
+    "finding_id",
+    "scanner_source",
+    "scan_timestamp",
+    "vuln_type",
+    "severity",
+    "confidence",
+    "file_path",
+    "title",
+    "description",
+    "fingerprint"
+  ],
+  "additionalProperties": false
+}

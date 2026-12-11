@@ -1,0 +1,84 @@
+# =============================================================================
+# FinVault — ignored paths
+# =============================================================================
+# This project is currently kept locally without a git repository. The file is
+# here so that initialising one later does not accidentally commit scanner
+# output, the virtualenv, or — more importantly — the credentials that the
+# deliberately vulnerable fixture produces in raw scanner results.
+# =============================================================================
+
+# --- Node ---
+# package-lock.json is deliberately NOT ignored: Trivy's npm analyser needs
+# a lockfile to resolve the dependency tree, so without it the fixture's
+# vulnerable npm packages are never scanned.
+node_modules/
+npm-debug.log*
+
+# --- Python ---
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+dist/
+build/
+
+# --- Scanner output -----------------------------------------------------
+# Regenerated on every run. Raw scanner results can contain unmasked
+# credentials from the scanned code, so they should not be committed.
+scan-output/
+scan-output-verify/
+*.sarif
+trivy-results.json
+trivy-image-results.json
+trufflehog-results.json
+results_json.json
+dependency-check-report.json
+dependency-check-report.html
+
+# --- Scan history and exports -------------------------------------------
+*.db
+*.sqlite
+*.sqlite3
+training_data.json
+
+# --- Container image tarballs (large, regenerable) ----------------------
+*.tar
+
+# --- Secrets --------------------------------------------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+!**/config/*.key
+
+# --- Editors and OS ------------------------------------------------------
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# --- Generated documents --------------------------------------------------
+# Keep the Markdown sources; the converted copies are build artifacts.
+~$*.docx
+
+# --- Working backups -----------------------------------------------------
+# Saved copies kept while reworking a file; not part of the project.
+*.pre-redesign
+*.redesign
+*.orig
+*.bak
+
+# --- Academic write-up (kept locally, not published) ---------------------
+# The dissertation, milestone reports, research manuscript and the
+# generators that build them. The generators embed the report prose
+# verbatim, so they are held back with the documents themselves.
+docs/
+tools/

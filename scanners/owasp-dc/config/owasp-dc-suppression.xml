@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  =============================================================================
+  FinVault — OWASP Dependency-Check Suppression File
+  =============================================================================
+  Purpose: Suppress known false positives from OWASP Dependency-Check.
+  
+  When the scanner incorrectly flags a dependency as vulnerable (e.g., due
+  to CPE name collision — where two unrelated software products share a
+  Common Platform Enumeration identifier), add a suppression entry here.
+  
+  Each suppression MUST include:
+    - The specific CVE being suppressed
+    - A <notes> element explaining WHY it is a false positive
+    - The date it was reviewed
+  
+  This file is loaded by the scanner via the --suppression flag.
+  =============================================================================
+-->
+<suppressions xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">
+
+    <!-- 
+      Example suppression (uncomment and modify as needed):
+      
+      <suppress>
+        <notes><![CDATA[
+          Reviewed: 2026-06-15
+          Reason: CPE name collision — CVE-2024-XXXXX affects Apache Commons Text,
+          not our usage of commons-logging which shares a similar CPE prefix.
+          Risk: None — the vulnerable function is not present in commons-logging.
+        ]]></notes>
+        <cve>CVE-2024-XXXXX</cve>
+      </suppress>
+    -->
+
+</suppressions>

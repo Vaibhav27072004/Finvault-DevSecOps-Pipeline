@@ -1,0 +1,46 @@
+<!doctype html>
+<!--
+  FinVault Statement Template — Sample Vulnerable Template
+  ========================================================
+  ⚠️  THIS FILE IS INTENTIONALLY VULNERABLE FOR TESTING PURPOSES.
+      DO NOT deploy this template in any real environment.
+
+  Exists to exercise finvault-xss-jinja2-unescaped, which matches Jinja2
+  expressions piped through |safe. That rule is declared for the "html"
+  language and had no matching fixture, so it had never once fired.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Account Statement</title>
+</head>
+<body>
+  <h1>Statement for {{ account_holder }}</h1>
+
+  <!-- ⚠️ VULNERABLE: |safe disables Jinja2 autoescaping.
+       A merchant-supplied description containing <script> executes here. -->
+  <section class="transactions">
+    <h2>Transactions</h2>
+    <ul>
+      {% for txn in transactions %}
+        <li>
+          <span class="amount">{{ txn.amount }}</span>
+          <span class="description">{{ txn.description|safe }}</span>
+        </li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  <!-- ⚠️ VULNERABLE: second instance — a note field rendered unescaped -->
+  <section class="notes">
+    <h2>Notes</h2>
+    <div>{{ customer_note|safe }}</div>
+  </section>
+
+  <!-- Correctly escaped, for contrast: this one must NOT be flagged -->
+  <footer>
+    <p>Generated for {{ account_number }} on {{ generated_at }}</p>
+  </footer>
+</body>
+</html>

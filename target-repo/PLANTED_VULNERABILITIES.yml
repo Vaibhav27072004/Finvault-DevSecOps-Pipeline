@@ -1,0 +1,168 @@
+# =============================================================================
+# FinVault — Planted Vulnerability Manifest
+# =============================================================================
+# The deliberate vulnerabilities in this fixture, declared as data.
+#
+# Why this file exists:
+#   The detection-rate figures in the project documentation were written by
+#   hand, which meant they drifted the moment anything changed — a fixture
+#   edited, a rule fixed, a file remediated. At one point the documentation
+#   claimed seven findings in auth_service.py that no longer existed because
+#   the file had since been fixed.
+#
+#   Declaring the expectations here lets scripts/generate_findings_doc.py
+#   compare them against real scan output, so detection rate is measured
+#   rather than asserted, and a regression in a rule shows up as a missing
+#   detection instead of quietly disappearing.
+#
+# Checking:
+#   python scripts/generate_findings_doc.py --input <aggregated report>
+# =============================================================================
+
+metadata:
+  description: Deliberately vulnerable fixture for FinVault pipeline validation
+  warning: >
+    Every credential in this fixture is fake but realistic in shape. Do not
+    deploy this code, and do not copy patterns from it.
+
+# -----------------------------------------------------------------------------
+# Code-level vulnerabilities, matched by file and CWE
+# -----------------------------------------------------------------------------
+code:
+  - file: src/payment_api.py
+    cwe: CWE-798
+    description: Hardcoded AWS access key
+    expect_scanners: [semgrep, trufflehog, trivy]
+
+  - file: src/payment_api.py
+    cwe: CWE-798
+    description: Hardcoded database password
+    expect_scanners: [semgrep]
+
+  - file: src/payment_api.py
+    cwe: CWE-89
+    description: SQL injection via f-string interpolation
+    expect_scanners: [semgrep]
+
+  - file: src/payment_api.py
+    cwe: CWE-89
+    description: SQL injection via string concatenation
+    expect_scanners: [semgrep]
+
+  - file: src/payment_api.py
+    cwe: CWE-328
+    description: MD5 used for transaction integrity hashing
+    expect_scanners: [semgrep]
+
+  - file: src/payment_api.py
+    cwe: CWE-502
+    description: Insecure deserialization of untrusted input via pickle
+    expect_scanners: [semgrep]
+
+  - file: src/payment_api.py
+    cwe: CWE-328
+    description: SHA-1 used for receipt identifiers
+    expect_scanners: [semgrep]
+
+  - file: src/dashboard.js
+    cwe: CWE-79
+    description: Cross-site scripting via innerHTML assignment
+    expect_scanners: [semgrep]
+    instances: 4
+
+  - file: src/dashboard.js
+    cwe: CWE-798
+    description: Hardcoded API token
+    expect_scanners: [semgrep]
+
+  - file: src/statement_service.py
+    cwe: CWE-89
+    description: SQL injection via str.format()
+    expect_scanners: [semgrep]
+    instances: 2
+
+  - file: src/statement_service.py
+    cwe: CWE-22
+    description: Path traversal via open() on unvalidated input
+    expect_scanners: [semgrep]
+    instances: 3
+
+  - file: src/templates/statement.html
+    cwe: CWE-79
+    description: Cross-site scripting via Jinja2 |safe filter
+    expect_scanners: [semgrep]
+    instances: 2
+
+# -----------------------------------------------------------------------------
+# Infrastructure-as-code misconfigurations, matched by category
+# -----------------------------------------------------------------------------
+# These are declared at category level rather than per-check because Checkov
+# and Trivy enumerate overlapping but differently-named checks against the
+# same resource, and pinning exact check IDs would make this manifest a
+# restatement of each tool's ruleset instead of a statement of intent.
+infrastructure:
+  - file: infra/main.tf
+    category: Unencrypted S3 bucket holding financial data
+    expect_scanners: [checkov, trivy]
+
+  - file: infra/main.tf
+    category: Publicly accessible S3 bucket
+    expect_scanners: [checkov, trivy]
+
+  - file: infra/main.tf
+    category: Security group open to the world
+    expect_scanners: [checkov, trivy]
+
+  - file: infra/main.tf
+    category: RDS instance publicly accessible
+    expect_scanners: [checkov, trivy]
+
+  - file: infra/main.tf
+    category: RDS storage not encrypted
+    expect_scanners: [checkov, trivy]
+
+  - file: infra/main.tf
+    category: Missing access logging
+    expect_scanners: [checkov, trivy]
+
+  - file: infra/Dockerfile
+    category: Container runs as root
+    expect_scanners: [checkov, trivy]
+
+  - file: infra/Dockerfile
+    category: End-of-life base image
+    expect_scanners: [trivy]
+
+# -----------------------------------------------------------------------------
+# Vulnerable dependencies
+# -----------------------------------------------------------------------------
+dependencies:
+  - file: requirements.txt
+    category: Pinned Python packages with known CVEs
+    expect_scanners: [trivy, owasp_dependency_check]
+
+  # Declared against the lockfile, not package.json, because that is what
+  # Trivy's npm analyser actually reports against. A bare package.json
+  # cannot be scanned — without a lockfile the dependency tree is
+  # unresolved, which is why these packages went unscanned until
+  # package-lock.json was generated.
+  - file: package-lock.json
+    category: Pinned npm packages with known CVEs
+    expect_scanners: [trivy]
+
+# -----------------------------------------------------------------------------
+# Remediated — expected to produce NO findings
+# -----------------------------------------------------------------------------
+# auth_service.py originally carried seven vulnerabilities and has since been
+# fixed: secrets moved to environment variables, bcrypt replacing MD5,
+# parameterised queries replacing f-string interpolation, JSON replacing
+# pickle, and the secrets module replacing SHA-1 token generation.
+#
+# It stays in the fixture deliberately. A scanner that still reports findings
+# here is producing false positives, which is as much a defect as a miss.
+remediated:
+  - file: src/auth_service.py
+    description: >
+      Previously seven findings across CWE-798, CWE-328, CWE-89 and CWE-502.
+      All remediated. Expected finding count is zero.
+    expect_findings: 0

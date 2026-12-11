@@ -1,0 +1,64 @@
+# =============================================================================
+# FinVault — Verification Override (non-destructive E2E run)
+# =============================================================================
+# Purpose:  Run the full pipeline without overwriting the committed
+#           ./scan-output artifacts. Every host-side output mount is
+#           redirected to ./scan-output-verify instead.
+#
+# Usage:
+#   docker compose -f docker-compose.scanners.yml -f docker-compose.verify.yml up
+#
+# Everything else — scan scope, scanner DB cache volumes, the optional
+# NVD_API_KEY passthrough — now lives in the base compose file, so this
+# override deliberately does nothing but move the output directory.
+# =============================================================================
+
+services:
+
+  semgrep:
+    volumes:
+      - ${TARGET_REPO_PATH:-./target-repo}:/scan:ro
+      - ./scan-output-verify:/output
+
+  trivy:
+    volumes:
+      - ${TARGET_REPO_PATH:-./target-repo}:/scan:ro
+      - ./scan-output-verify:/output
+      - finvault-trivy-cache:/root/.cache/trivy
+
+  trivy-image:
+    volumes:
+      - ./scan-output-verify:/output
+      - ./scan-output-verify:/input:ro
+      - finvault-trivy-cache:/root/.cache/trivy
+
+  checkov:
+    volumes:
+      - ${TARGET_REPO_PATH:-./target-repo}:/scan:ro
+      - ./scan-output-verify:/output
+
+  trufflehog:
+    volumes:
+      - ${TARGET_REPO_PATH:-./target-repo}:/scan:ro
+      - ./scan-output-verify:/output
+
+  owasp-dc:
+    volumes:
+      - ${TARGET_REPO_PATH:-./target-repo}:/scan:ro
+      - ./scan-output-verify:/output
+      - finvault-nvd-cache:/usr/share/dependency-check/data
+
+  normalise:
+    volumes:
+      - ./pipeline:/app/pipeline:ro
+      - ./scan-output-verify:/app/scan-output
+
+  aggregate:
+    volumes:
+      - ./pipeline:/app/pipeline:ro
+      - ./scan-output-verify:/app/scan-output
+
+  report:
+    volumes:
+      - ./pipeline:/app/pipeline:ro
+      - ./scan-output-verify:/app/scan-output

@@ -1,0 +1,49 @@
+# FinVault Phase 1 — Pipeline Dependencies
+# Scanner normalisation and aggregation layer
+
+# JSON schema validation
+jsonschema==4.22.0
+
+# Data manipulation for normalisation
+pandas==2.2.2
+
+# XML parsing (OWASP Dependency-Check output)
+lxml==5.2.2
+
+# SARIF parsing (Semgrep output)
+sarif-om==1.0.4
+jschema-to-python==1.2.3
+
+# UUID generation
+# (built-in uuid module used, no extra package needed)
+
+# Date/time handling
+python-dateutil==2.9.0
+
+# Hashing for de-duplication fingerprints
+# (built-in hashlib used, no extra package needed)
+
+# Testing
+pytest==8.2.2
+pytest-cov==5.0.0
+
+# CLI interface for pipeline scripts
+click==8.1.7
+
+# YAML parsing (scanner configs)
+pyyaml==6.0.1
+
+# Logging (structured JSON logs for AWS CloudWatch compatibility)
+python-json-logger==2.0.7
+
+# =============================================================================
+# API layer (pipeline/api.py)
+# =============================================================================
+# Only needed to serve the dashboard's data; the scanning and reporting
+# pipeline runs without these. The Docker Compose stages install this same
+# file, so the extra packages are small enough not to matter there.
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
+
+# HTTP client used by FastAPI's TestClient in pipeline/tests/test_api.py
+httpx==0.28.1
