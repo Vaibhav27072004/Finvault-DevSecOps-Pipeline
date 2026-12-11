@@ -1,17 +1,57 @@
 # FinVault
 
-A shift-left DevSecOps pipeline for financial-sector codebases. Five security
-scanners run on push, their incompatible output is resolved into a single set
-of findings, mapped to the PCI-DSS v4.0 requirements they violate, and used to
-decide whether a merge proceeds.
+![Python](https://img.shields.io/badge/python-3.11+-3776AB?logo=python&logoColor=white)
+![Scanners](https://img.shields.io/badge/scanners-5_tools_·_6_passes-0A7E8C)
+![Tests](https://img.shields.io/badge/unit_tests-286-success)
+![Compliance](https://img.shields.io/badge/PCI--DSS-v4.0_mapped-4B2E83)
+![License](https://img.shields.io/badge/license-MIT-green)
+
+**A shift-left DevSecOps pipeline for financial-sector codebases.** Five
+security scanners run when a developer pushes. Their incompatible output is
+resolved into a single set of findings, mapped to the PCI-DSS v4.0
+requirements they violate, and used to decide whether the merge proceeds.
 
 The point is not that scanning early is new. It is that combining five
-scanners correctly is harder than it looks, and most of the engineering here
-is in that layer.
+scanners *correctly* is harder than it looks — and that is where the
+engineering is.
 
 > **Status:** academic project, MCA dissertation (Bennett University).
-> Evaluated against one synthetic subject, not production traffic. See
-> [Limitations](#limitations) before using any of it for real decisions.
+> Evaluated against one synthetic subject, not production traffic. Read
+> [Limitations](#limitations) before trusting any of it for real decisions.
+
+---
+
+## The problem, in one picture
+
+A payment organisation writes code, builds it, tests it, and *then* has an
+audit team look for vulnerabilities. Anything audit finds goes back to the
+developers and the whole cycle runs again. That loop is the expensive part.
+
+```mermaid
+flowchart LR
+    DEV["👩‍💻 Developer<br/>pushes code"]
+    OPS["⚙️ DevOps<br/>builds &amp; deploys"]
+    QA["🧪 QA<br/>tests the product"]
+    AUD["🔍 Audit<br/>finds the CVEs"]
+    FV["🛡️ FinVault<br/>scans the push"]
+    FIX["✅ Fixed before<br/>it ever merges"]
+
+    DEV --> OPS --> QA --> AUD
+    AUD -->|"the whole cycle repeats — weeks"| DEV
+    DEV ==> FV
+    FV ==>|"findings in minutes"| FIX
+
+    classDef slow fill:#fee2e2,stroke:#b91c1c,stroke-width:1px,color:#111
+    classDef fast fill:#dcfce7,stroke:#15803d,stroke-width:2px,color:#111
+    classDef dev  fill:#e0e7ff,stroke:#4338ca,stroke-width:1px,color:#111
+    class OPS,QA,AUD slow
+    class FV,FIX fast
+    class DEV dev
+```
+
+Move the detection to the push and audit stops being a rework trigger. The
+red path still exists — an independent audit is mandatory under PCI-DSS — but
+it inherits a much shorter list.
 
 ---
 
@@ -20,6 +60,7 @@ is in that layer.
 - [Quick start](#quick-start)
 - [Results](#results)
 - [How it works](#how-it-works)
+- [The hard part: silent degradation](#the-hard-part-silent-degradation)
 - [Usage](#usage)
 - [Configuration](#configuration)
 - [Repository layout](#repository-layout)
@@ -29,10 +70,10 @@ is in that layer.
 
 ## Quick start
 
-Requires Python 3.11+. Docker Desktop is needed only for a live scan.
+Requires Python 3.11+. Docker is needed only for a live scan.
 
-**Windows** — one command, runs the test suite, demonstrates the gate and
-opens the dashboard on the recorded scan:
+**Windows** — one command. Checks the environment, runs the 286 tests,
+demonstrates the gate, opens the dashboard on the recorded scan:
 
 ```powershell
 .\run_finvault.ps1
@@ -44,127 +85,201 @@ opens the dashboard on the recorded scan:
 python run_dashboard.py
 ```
 
-Neither modifies the recorded scan data. To re-run the scanners for real, see
-[Running a live scan](#running-a-live-scan).
+Neither modifies the recorded scan data. For a real scan see
+[Usage](#usage).
 
 ---
 
 ## Results
 
 Measured against `target-repo/`, a deliberately vulnerable subject whose
-planted weaknesses are declared up front in
+weaknesses are **declared up front** in
 `target-repo/PLANTED_VULNERABILITIES.yml`. That manifest is the control: it is
-the only independent check on whether the pipeline is finding things or quietly
-failing.
+the only independent check on whether the pipeline is finding things or
+quietly failing.
+
+<table>
+<tr><td>
 
 | | |
 |---|---|
-| Distinct findings | 586 |
+| Distinct findings | **586** |
 | Duplicates resolved | 64 |
 | Corroborated by 2+ independent scanners | 6 |
-| Findings carrying a CVE | 552 |
-| Findings carrying a fix version | 384 |
-| **Planted vulnerabilities detected** | **22 of 22 (100%)** |
+| Carrying a CVE | 552 |
+| Carrying a fix version | 384 |
+| **Planted vulnerabilities detected** | **22 / 22 (100%)** |
 
-**By severity**
+</td><td>
 
-| CRITICAL | HIGH | MEDIUM | LOW |
-|---|---|---|---|
-| 13 | 176 | 233 | 164 |
+```mermaid
+pie showData
+    title 586 findings by severity
+    "MEDIUM" : 233
+    "HIGH" : 176
+    "LOW" : 164
+    "CRITICAL" : 13
+```
 
-**By scanner** — a corroborated finding counts under each scanner that found
+</td></tr>
+</table>
+
+**By scanner.** A corroborated finding counts under each scanner that found
 it, so these sum to more than 586.
 
 | Trivy | Semgrep | OWASP Dependency-Check | Checkov | TruffleHog |
-|---|---|---|---|---|
+|:---:|:---:|:---:|:---:|:---:|
 | 555 | 18 | 15 | 4 | 1 |
 
-**Compliance** — 18 of 22 in-scope PCI-DSS v4.0 requirements carried at least
-one violation, for a coverage score of 18.2%. This is an engineering progress
-indicator, not an assessment outcome; see [Limitations](#limitations).
+**Compliance.** 18 of 22 in-scope PCI-DSS v4.0 requirements carried at least
+one violation — a coverage score of 18.2%. An engineering progress indicator,
+not an assessment outcome.
 
-**Gate** — the same 586 findings, two policies: `balanced` blocks on 17,
-`strict` blocks on 189. The difference is the argument for corroboration over
-raw severity.
+**The gate.** Same 586 findings, two policies:
 
-The test suite is 286 unit tests over roughly 6,000 lines of pipeline code.
+| Policy | Blocks | |
+|---|---|---|
+| `balanced` *(default)* | **17** | CRITICAL, or HIGH that two independent scanners agree on |
+| `strict` | **189** | every CRITICAL or HIGH |
+
+That gap — 17 against 189 — is the whole argument for gating on
+*corroboration* rather than raw severity. A gate that blocks 189 times gets
+routed around by the end of the week.
 
 ---
 
 ## How it works
 
-```
-  Semgrep ──┐
-  Trivy  ───┤  (filesystem + image: two passes)
-  Checkov ──┼──→ normalise ──→ aggregate ──→ compliance ──→ gate
-  TruffleHog┤     1 schema      fingerprint    PCI-DSS       exit 0/1/2
-  OWASP DC ─┘    41 fields       dedup +        mapping
-                                 cross-val
-                                      │
-                                      └──→ SQLite store ──→ dashboard + API
-                                           (triage persists)
+```mermaid
+flowchart TB
+    subgraph SC["🔬 Scanners — 6 passes, every version pinned"]
+        direction LR
+        SG["Semgrep<br/><small>SAST</small>"]
+        TF["Trivy<br/><small>filesystem</small>"]
+        TI["Trivy<br/><small>image</small>"]
+        CK["Checkov<br/><small>IaC</small>"]
+        TH["TruffleHog<br/><small>git history</small>"]
+        DC["OWASP DC<br/><small>SCA</small>"]
+    end
+
+    SC --> NORM["<b>normalise</b><br/>6 parsers → one 41-field schema"]
+    NORM --> AGG["<b>aggregate</b><br/>fingerprint dedup + cross-validation"]
+    AGG --> COMP["<b>compliance</b><br/>findings → PCI-DSS v4.0 requirements"]
+    COMP --> GATE{"<b>gate</b><br/>policy decision"}
+
+    GATE -->|"exit 0"| OK["✅ merge proceeds"]
+    GATE -->|"exit 1"| NO["⛔ merge blocked"]
+    GATE -->|"exit 2"| ERR["⚠️ could not evaluate"]
+
+    AGG --> DB[("SQLite store<br/>triage persists by fingerprint")]
+    DB --> UI["📊 dashboard + read API"]
+
+    classDef stage fill:#e0e7ff,stroke:#4338ca,color:#111
+    classDef good  fill:#dcfce7,stroke:#15803d,color:#111
+    classDef bad   fill:#fee2e2,stroke:#b91c1c,color:#111
+    classDef warn  fill:#fef3c7,stroke:#b45309,color:#111
+    class NORM,AGG,COMP stage
+    class OK good
+    class NO bad
+    class ERR warn
 ```
 
-Five scanners, six passes. Each is pinned to an exact version so a re-run
-scans with the same rules:
+Exit code 2 matters as much as 0 and 1: a pipeline that cannot evaluate its
+own input must not be able to report success.
+
+<details>
+<summary><b>Pinned scanner versions</b></summary>
 
 | Scanner | Version | Scope |
 |---|---|---|
 | Semgrep | 1.75.0 | SAST, 11 custom financial-sector rules |
 | Trivy | 0.52.2 | Dependencies, container image, IaC, secrets |
 | Checkov | 3.2.145 | Infrastructure as code |
-| TruffleHog | 3.78.1 | Secrets, scanning commit history |
+| TruffleHog | 3.78.1 | Secrets, scanning **commit history** |
 | OWASP Dependency-Check | 10.0.3 | Software composition analysis |
 
-### Finding identity
+Pinned so that a re-run scans with the same rules, not whatever the tool
+shipped this week.
 
-The central problem. Five tools report the same weakness five different ways:
-a scanner in a container says `/scan/src/payment_api.py` while one on the host
-says `src/payment_api.py`; two analysers disagree about which line a flaw is
-on because one anchors on the sink and the other on the source; rule
-identifiers share no namespace.
+</details>
 
-Each finding gets a SHA-256 fingerprint over four normalised components:
+### Resolving one finding's identity across five tools
 
-1. the canonicalised file path,
-2. the vulnerability class,
-3. the line number bucketed to the nearest five lines, and
-4. a discriminator — the CVE identifier plus the case-folded package name.
+Three scanners find the same hardcoded AWS key. None of them describes it the
+same way:
 
-The line bucket absorbs the disagreement between analysers without merging
-genuinely distinct findings on adjacent lines. The discriminator is what keeps
-two different CVEs in the same dependency from collapsing into one.
+```mermaid
+flowchart LR
+    A["<b>Semgrep</b><br/>/scan/src/payment_api.py:27<br/><small>rule id from config path</small>"]
+    B["<b>Trivy</b><br/>/scan/src/payment_api.py:27<br/><small>own severity scale</small>"]
+    C["<b>TruffleHog</b><br/>src/payment_api.py:27<br/><small>host-relative path</small>"]
 
-### Cross-validation
+    FP{{"<b>SHA-256 fingerprint</b><br/>canonical path · vulnerability class<br/>line bucket ÷5 · CVE + package name"}}
 
-A finding confirmed by two or more *independent scanner categories* is
-promoted, not filtered. Two passes of the same tool do not count as
-corroboration — that would make Trivy's filesystem and image passes agree with
-themselves.
+    ONE["<b>1 finding</b><br/>corroborated by 3 independent scanners<br/>→ promoted, not filtered"]
 
-This is a better basis for blocking a merge than severity alone. When
-independent tools agree on a line, arguing about it usually costs more than
-fixing it. Blocking on everything, by contrast, teaches people to route around
-the gate.
+    A --> FP
+    B --> FP
+    C --> FP
+    FP ==> ONE
 
-### Why history is kept
+    classDef raw fill:#f1f5f9,stroke:#64748b,color:#111
+    classDef key fill:#ede9fe,stroke:#6d28d9,stroke-width:2px,color:#111
+    classDef out fill:#dcfce7,stroke:#15803d,stroke-width:2px,color:#111
+    class A,B,C raw
+    class FP key
+    class ONE out
+```
 
-Every scan is recorded in SQLite. Triage verdicts are keyed by fingerprint, so
-a finding dismissed once stays dismissed in later scans, and the verdict
-becomes a labelled training example. A multi-tool pipeline fails by
-*under-reporting* rather than by erroring, and reduced output is
-indistinguishable from improved code unless you can compare against what came
-before.
+Each component of the fingerprint earns its place:
+
+| Component | Why it is there |
+|---|---|
+| **Canonical path** | A scanner in a container reports its mount point; one on the host reports a relative path. Same file. |
+| **Vulnerability class** | Two tools name the same weakness differently; the normalised class is what they agree on. |
+| **Line number ÷ 5** | Analysers disagree about which line a flaw is on — one anchors on the sink, one on the source. The bucket absorbs that without merging genuinely separate findings. |
+| **CVE + package name** | Without it, every CVE in one lockfile collapses into a single finding. This is what keeps them apart. |
+
+**Corroboration requires independent scanner *categories*.** Two passes of
+the same tool do not count — otherwise Trivy's filesystem and image passes
+would agree with themselves and manufacture confidence out of nothing.
+
+---
+
+## The hard part: silent degradation
+
+A multi-tool pipeline does not fail by crashing. It fails by **finding less**,
+and reduced output is indistinguishable from improved code.
+
+Before path normalisation, this pipeline reported **zero** cross-validated
+findings. Not an error. Not a warning. Zero — which is a perfectly plausible
+number, and gave no indication that correlation had failed structurally. After
+normalisation it reported **six**.
+
+Five classes of defect share that characteristic:
+
+| Class | Observed behaviour |
+|---|---|
+| **Path representation** | Tools report container-absolute, relative and leading-slash forms of one file |
+| **Rule identity** | Semgrep derives SARIF rule IDs from the config file path, so one rule has different identities in a container and in CI |
+| **Identity collision** | Every lockfile CVE reports the same file and no line number, so a naive fingerprint merges them all |
+| **Component naming** | Dependency-Check reports `PyYAML:5.3.1` where Trivy reports `PyYAML` |
+| **Weakness encoding** | Prepending a CWE prefix unconditionally yields `CWE-CWE-20`, silently discarded at schema validation |
+
+This is why the declared manifest and the recorded history exist. Without a
+control sample you cannot tell a clean run from a broken one, and without
+history you cannot tell whether today's drop in findings is progress or a
+regression.
 
 ---
 
 ## Usage
 
-### Running a live scan
+<details>
+<summary><b>Running a live scan</b> — needs Docker</summary>
 
-Needs Docker Desktop with Linux containers. First, restore the fixture's
-commit history — TruffleHog reads commits, not the working tree, and the
-planted credential lives in one:
+First restore the subject's commit history. TruffleHog reads commits, not the
+working tree, and the planted credential lives in one:
 
 ```bash
 bash scripts/restore_fixture_history.sh
@@ -189,7 +304,10 @@ service writes an empty result and the pipeline continues.
 A cold first run is slow: OWASP Dependency-Check downloads roughly 400,000 NVD
 records. Set `NVD_API_KEY` to cut that to minutes.
 
-### Pipeline stages individually
+</details>
+
+<details>
+<summary><b>Pipeline stages individually</b></summary>
 
 ```bash
 python pipeline/normalise_results.py --output-dir scan-output --validate
@@ -203,15 +321,17 @@ python pipeline/aggregate_results.py --input scan-output/finvault_normalised_res
 python pipeline/generate_report.py --input scan-output/finvault_aggregated_report.json --output-dir scan-output
 ```
 
-### The gate
+</details>
+
+<details>
+<summary><b>The gate and its policies</b></summary>
 
 ```bash
 python pipeline/policy.py --input scan-output/finvault_aggregated_report.json --fail-on balanced
 ```
 
-Exit code 0 means the policy passed, 1 means a finding met the blocking
-criteria, 2 means the report could not be read. The distinction matters: a
-pipeline that cannot evaluate its own input must not report success.
+Exit 0 — policy passed. Exit 1 — a finding met the blocking criteria. Exit 2 —
+the report could not be read.
 
 | Policy | Blocks on |
 |---|---|
@@ -221,7 +341,10 @@ pipeline that cannot evaluate its own input must not report success.
 | `strict` | CRITICAL or HIGH |
 | `paranoid` | MEDIUM and above |
 
-### Scan history and triage
+</details>
+
+<details>
+<summary><b>Scan history and triage</b></summary>
 
 ```bash
 python pipeline/store.py record --input scan-output/finvault_aggregated_report.json
@@ -239,7 +362,14 @@ python pipeline/store.py triage --fingerprint <fp> --status false_positive --not
 python pipeline/store.py export-training --output training_data.json
 ```
 
-### Regenerating the findings document
+A triage verdict is keyed by fingerprint, so it carries forward: a finding
+dismissed once stays dismissed in every later scan, and the verdict becomes a
+labelled training example.
+
+</details>
+
+<details>
+<summary><b>Regenerating the findings document</b></summary>
 
 `Findings.md` is generated from the scan, not written by hand, and checked
 against the declared manifest:
@@ -253,11 +383,18 @@ vulnerability that was *not* found is named. `--fail-on-miss` exits non-zero
 when one goes undetected, so a broken scanner rule fails loudly instead of
 disappearing.
 
-### Tests
+</details>
+
+<details>
+<summary><b>Tests</b></summary>
 
 ```bash
 python -m pytest -q
 ```
+
+286 tests over roughly 6,000 lines of pipeline code.
+
+</details>
 
 ---
 
@@ -267,21 +404,24 @@ python -m pytest -q
 |---|---|---|
 | `TARGET_REPO_PATH` | `./target-repo` | Directory to scan |
 | `FINVAULT_DB` | `scan-output/finvault_history.db` | History store the API reads |
-| `NVD_API_KEY` | unset | Strongly recommended. Without it the OWASP DC database update pulls ~400,000 records and can take over an hour; with it, minutes. Free from [nvd.nist.gov](https://nvd.nist.gov/developers/request-an-api-key). |
+| `NVD_API_KEY` | unset | **Strongly recommended.** Without it the OWASP DC update pulls ~400,000 records and can take over an hour; with it, minutes. [Free key](https://nvd.nist.gov/developers/request-an-api-key). |
 
-Trivy and OWASP Dependency-Check keep their vulnerability databases in named
-volumes (`finvault-trivy-cache`, `finvault-nvd-cache`), so the slow first run
-is paid once.
+Trivy and OWASP Dependency-Check keep their databases in named volumes
+(`finvault-trivy-cache`, `finvault-nvd-cache`), so the slow first run is paid
+once.
 
-### Two compose files
+<details>
+<summary><b>Why there are two compose files</b></summary>
 
 `docker-compose.scanners.yml` is the pipeline. `docker-compose.verify.yml` is
 an override that redirects output to `scan-output-verify/`, so a verification
-run cannot overwrite the recorded evidence:
+run cannot overwrite recorded evidence:
 
 ```bash
 docker compose -f docker-compose.scanners.yml -f docker-compose.verify.yml up
 ```
+
+</details>
 
 ---
 
@@ -290,7 +430,7 @@ docker compose -f docker-compose.scanners.yml -f docker-compose.verify.yml up
 ```
 run_finvault.ps1            One command: check, test, gate demo, dashboard
 run_dashboard.py            Dashboard only
-Findings.md                 Generated scan findings, checked against the manifest
+Findings.md                 Generated findings, checked against the manifest
 
 pipeline/
   schema.json               Unified finding schema, 41 fields
@@ -317,34 +457,39 @@ scripts/
 .github/workflows/          CI pipeline
 ```
 
-### The fixture's commit history
+<details>
+<summary><b>Why the subject's git history ships as a bundle</b></summary>
 
 `target-repo/` is the vulnerable subject the pipeline scans. Its commit
 history ships as a git bundle rather than a nested `.git` directory, because
 git can only record a nested repository as a gitlink — which would leave the
-fixture's own files out of every clone.
+subject's own files out of every clone.
 
 This matters for one scanner. TruffleHog runs in git mode
 (`trufflehog git file:///scan`), reading commits rather than the working tree,
 and the planted credential lives in the commit *"Update API keys and database
 credentials"*. Without the history it reports nothing and the secrets count
-silently drops to zero — exactly the kind of silent under-reporting this
-project is about. `run_finvault.ps1 -FullScan` checks for it and says so if it
-is missing.
+silently drops to zero — exactly the failure mode this project is about.
+`run_finvault.ps1 -FullScan` checks for it and says so if it is missing.
+
+</details>
 
 ---
 
 ## Limitations
 
+Stated plainly, because a security tool that oversells itself is worse than
+none.
+
 **`target-repo/` is intentionally vulnerable.** It contains real-looking
 hardcoded credentials and exploitable patterns and exists only as a test
-fixture. Do not deploy it or copy from it. Cloning this repository may trigger
-your host's secret scanning, which is working as intended.
+subject. Do not deploy it or copy from it. Cloning this repository may trigger
+your host's secret scanning — that is the scanner working correctly.
 
 **Secrets are masked in output.** Semgrep and Trivy report the matched source
 line verbatim, which would copy a live credential into reports and CI
-artifacts. Findings classified as `HARDCODED_SECRET` have their snippets and
-raw records redacted, keeping a four-character prefix so the credential stays
+artifacts. Findings classified as `HARDCODED_SECRET` have snippets and raw
+records redacted, keeping a four-character prefix so the credential stays
 identifiable.
 
 **Severity is normalised, not authoritative.** Each tool uses its own scale
@@ -357,7 +502,7 @@ controls that a code scanner cannot observe.
 
 **Push-triggered scanning has a blind spot.** A dependency that is clean today
 becomes vulnerable when a CVE is published next month. The CI workflow runs on
-a schedule as well as on push for this reason, but closing the gap properly
+a schedule as well as on push for that reason, but closing the gap properly
 needs an SBOM inventory of what is actually deployed.
 
 **Pre-merge scanning catches a category, not a volume.** It finds known-CVE
@@ -367,8 +512,8 @@ authorisation bugs, race conditions or architectural problems. An independent
 audit is still required — PCI-DSS mandates one — and the aim is to change what
 that audit spends its time on, not to remove it.
 
-**The evaluation is n=1.** One synthetic subject, with vulnerabilities planted
-by the same person who wrote the detection rules. The 100% detection rate
+**The evaluation is n=1.** One synthetic subject, with weaknesses planted by
+the same person who wrote the detection rules. The 100% detection rate
 measures internal consistency, not real-world recall.
 
 **The CI workflow is reasoning-verified, not run-verified.** It is written and
@@ -377,8 +522,8 @@ reviewed but has not executed on a hosted runner.
 **No machine learning yet.** Risk scoring, false-positive classification and
 explanation generation are designed but not built. The schema, history store
 and triage labelling exist to make them possible: a classifier that filters
-false positives needs accumulated labelled findings, and that is what the
-store collects.
+false positives needs accumulated labelled findings, and collecting them is
+what the store is for.
 
 ---
 
